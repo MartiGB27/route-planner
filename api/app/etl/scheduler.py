@@ -29,7 +29,11 @@ def intervals(settings: EtlSettings) -> dict[str, timedelta]:
 
 
 async def _scheduled_run(runner: EtlRunner, source: str) -> None:
-    await runner.start(source, triggered_by="scheduler")
+    try:
+        await runner.start(source, triggered_by="scheduler")
+    except Exception as exc:  # e.g. the database is down: try again next time
+        logger.warning("scheduled etl run not started",
+                       extra={"source": source, "error": f"{type(exc).__name__}: {exc}"[:300]})
 
 
 def start_scheduler(runner: EtlRunner, settings: EtlSettings) -> AsyncIOScheduler | None:

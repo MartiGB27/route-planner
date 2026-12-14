@@ -76,6 +76,13 @@ async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResp
     return error_response(400, "invalid_request", "Some parameters are not valid", details)
 
 
+async def _database_unavailable(_: Request, exc: Exception) -> JSONResponse:
+    """The database did not answer (for example a replica set without a primary).
+    The client gets a clear, retryable 503 instead of a generic 500."""
+    logger.error("database unavailable", extra={"error": f"{type(exc).__name__}: {exc}"[:300]})
+    return error_response(503, "database_unavailable", "The database is not available right now; try again shortly")
+
+
 async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
     logger.exception("unhandled error")
     return error_response(500, "internal_error", "Unexpected error")
@@ -86,3 +93,9 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(Exception, _unhandled)
+    try:
+        from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError
+    except ImportError:  # in-memory only installs
+        return
+    for error in (ConnectionFailure, ServerSelectionTimeoutError):
+        app.add_exception_handler(error, _database_unavailable)
