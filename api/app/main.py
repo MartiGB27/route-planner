@@ -13,6 +13,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.admin.router import router as admin_router
+from app.analytics.router import router as analytics_router
+from app.analytics.service import AnalyticsService
 from app.auth.router import router as auth_router
 from app.auth.service import AuthService
 from app.auth.store import MemoryUserStore, UserStore
@@ -40,6 +42,19 @@ aviation weather (aviationweather.gov).
 `Authorization: Bearer <token>`. Every response carries an `X-Request-ID`
 header; errors use one format: `{"error": {"status", "code", "message",
 "details", "request_id"}}`.
+
+**Analytics** read only the stored data, never the external APIs. Each answer
+has a `data_quality` block with the age of every piece of data used.
+
+**Risk levels** (a planning aid, not operational criteria):
+
+| Level   | Any of |
+|---------|--------|
+| severe  | LIFR, thunderstorm, freezing rain or drizzle, hail, funnel cloud, volcanic ash, squall, wind or gusts >= 35 kt |
+| caution | IFR, snow, fog, freezing fog, small hail, wind or gusts >= 25 kt, a SIGMET over the route |
+| ok      | none of the above |
+
+A TAF change group (TEMPO, PROB) under 40 % probability counts one level lower.
 """
 
 
@@ -103,6 +118,7 @@ def create_app(
     app.state.auth = AuthService(user_store, settings)
     app.state.runner = build_runner(store, etl_settings)
     app.state.usage = UsageStats()
+    app.state.analytics = AnalyticsService(store, etl_settings)
 
     install_error_handlers(app)
     app.add_middleware(RequestContextMiddleware, usage=app.state.usage)
@@ -114,6 +130,6 @@ def create_app(
         expose_headers=[REQUEST_ID_HEADER],
     )
 
-    for router in (health_router, auth_router, users_router, etl_router, admin_router):
+    for router in (health_router, auth_router, users_router, etl_router, analytics_router, admin_router):
         app.include_router(router)
     return app
