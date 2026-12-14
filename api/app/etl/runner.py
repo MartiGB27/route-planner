@@ -65,6 +65,12 @@ class EtlRunner:
 
     async def start(self, source: str, triggered_by: str) -> EtlRun:
         """Queue a run and execute it in the background. Returns immediately."""
+        run, _ = await self.submit(source, triggered_by)
+        return run
+
+    async def submit(self, source: str, triggered_by: str) -> tuple[EtlRun, bool]:
+        """Like start(), and also says whether a new run was created
+        (False: one was already active and is returned instead)."""
         run, created = await self._queue(source, triggered_by)
         if created:
             task = asyncio.create_task(self.etls[source].run(run), name=f"etl-{source}")
@@ -72,7 +78,7 @@ class EtlRunner:
             task.add_done_callback(self._tasks.discard)
         else:
             logger.info("etl run already active", extra={"source": source, "run_id": run.run_id})
-        return run
+        return run, created
 
     async def run_now(self, source: str, triggered_by: str) -> EtlRun:
         """Run and wait for the result (startup, tests, command line)."""
