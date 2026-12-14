@@ -73,13 +73,16 @@ async def health(
             threshold = max(stale, 2 * every.get(source, stale))
             sources[source] = source_health(await store.get_status(source), threshold, now)
 
+    providers = runner.breakers.snapshot()  # circuit breaker of each external API
     states = {s["status"] for s in sources.values()}
-    overall = "down" if not database_ok else "degraded" if states - {"ok"} else "ok"
+    open_circuit = any(p["circuit"] != "closed" for p in providers.values())
+    overall = "down" if not database_ok else "degraded" if (states - {"ok"} or open_circuit) else "ok"
     body = {
         "status": overall,
         "time": now.isoformat(),
         "database": {"status": "ok" if database_ok else "down"},
         "sources": sources,
+        "providers": providers,
     }
     return JSONResponse(status_code=200 if database_ok else 503,
                         content=_jsonable(body))

@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 
 from app.clients.base import build_http_client
+from app.clients.circuit import BreakerRegistry
 from app.clients.errors import ExternalAPIError
 from app.data.models import EtlRun, Record, SourceStatus
 from app.data.store import Store
@@ -59,8 +60,10 @@ class BaseETL(ABC):
         settings: EtlSettings,
         http_factory: Callable[[float], httpx.AsyncClient] = build_http_client,
         clock: Callable[[], datetime] = utcnow,
+        breakers: BreakerRegistry | None = None,
     ) -> None:
         self.store = store
+        self.breakers = breakers
         self.settings = settings
         self._http_factory = http_factory
         self._clock = clock
@@ -75,6 +78,9 @@ class BaseETL(ABC):
     @abstractmethod
     def transform(self, raw: list[Any], ctx: RunContext) -> list[Record]:
         """Turn raw items into records; report bad items with ctx.error()."""
+
+    def breaker(self, source: str):
+        return self.breakers.get(source) if self.breakers else None
 
     async def load(self, records: list[Record]) -> int:
         """Upsert by natural key: running twice stores nothing new."""

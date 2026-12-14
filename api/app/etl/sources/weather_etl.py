@@ -19,7 +19,8 @@ from app.etl.transform.taf import normalize_tafs
 class _WeatherETL(BaseETL):
     def _client(self, http: httpx.AsyncClient) -> AviationWeatherClient:
         return AviationWeatherClient(
-            http, self.settings.aviationweather_base_url, **self.settings.retry_options()
+            http, self.settings.aviationweather_base_url, breaker=self.breaker("aviationweather"),
+            **self.settings.retry_options(),
         )
 
     async def _icao_codes(self, ctx: RunContext) -> list[str]:
