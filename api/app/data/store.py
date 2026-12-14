@@ -56,6 +56,14 @@ def same_content(a: Record, b: Record) -> bool:
     return a.model_dump(exclude={"fetched_at"}) == b.model_dump(exclude={"fetched_at"})
 
 
+def interrupted(run: EtlRun, at: datetime) -> EtlRun:
+    return run.model_copy(update={
+        "status": "failed",
+        "finished_at": at,
+        "errors": [*run.errors, "interrupted: the API stopped before the run finished"],
+    })
+
+
 class Store(Protocol):
     # data
     async def upsert(self, records: Sequence[Record]) -> int: ...
@@ -73,6 +81,7 @@ class Store(Protocol):
     async def last_run(self, source: str) -> EtlRun | None: ...
     async def active_run(self, source: str) -> EtlRun | None: ...
     async def list_runs(self, source: str, page: int, limit: int) -> tuple[list[EtlRun], int]: ...
+    async def fail_interrupted_runs(self, at: datetime) -> int: ...
     # source health
     async def save_status(self, status: SourceStatus) -> None: ...
     async def get_status(self, source: str) -> SourceStatus | None: ...
@@ -171,6 +180,15 @@ class MemoryStore:
         runs = self._runs_of(source)
         start = (page - 1) * limit
         return runs[start:start + limit], len(runs)
+
+    async def fail_interrupted_runs(self, at: datetime) -> int:
+        """At startup: runs left queued or running by a previous process will
+        never finish; mark them failed so they do not block new runs."""
+        count = 0
+        for run in [r for r in self._runs.values() if r.active]:
+            self._runs[run.run_id] = interrupted(run, at)
+            count += 1
+        return count
 
     # --- source health --------------------------------------------------------
 

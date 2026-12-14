@@ -22,6 +22,7 @@ from app.core.logging import configure_logging
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.core.usage import UsageStats
 from app.data.store import MemoryStore, Store
+from app.etl.base import utcnow
 from app.etl.config import EtlSettings, get_etl_settings
 from app.etl.router import router as etl_router
 from app.etl.runner import build_runner
@@ -42,6 +43,23 @@ header; errors use one format: `{"error": {"status", "code", "message",
 """
 
 
+async def _prepare_storage(store: Store, user_store: UserStore, settings: Settings) -> None:
+    """Create indexes and close runs a previous process left unfinished.
+    If the database is down the API still starts: /health reports it."""
+    kind = "mongodb" if settings.uses_mongodb else "memory"
+    if kind == "memory":
+        logger.warning("DATABASE_URL is not a mongodb:// URL: data is kept in memory only")
+    try:
+        for part in (store, user_store):
+            if hasattr(part, "init"):
+                await part.init()
+        if closed := await store.fail_interrupted_runs(utcnow()):
+            logger.warning("etl runs interrupted by the last restart marked failed", extra={"runs": closed})
+        logger.info("storage ready", extra={"database": kind})
+    except Exception:
+        logger.exception("storage not ready: is the database running?")
+
+
 def create_app(
     settings: Settings | None = None,
     etl_settings: EtlSettings | None = None,
@@ -50,12 +68,20 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     etl_settings = etl_settings or get_etl_settings()
+    client = None
+    if store is None and user_store is None and settings.uses_mongodb:
+        from app.data.mongo import MongoStore, MongoUserStore, create_client
+
+        client = create_client(settings.database_url, settings.database_timeout_ms)
+        database = client[settings.database_name]
+        store, user_store = MongoStore(database), MongoUserStore(database)
     store = store or MemoryStore()
     user_store = user_store or MemoryUserStore()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         configure_logging(settings.log_level)
+        await _prepare_storage(store, user_store, settings)
         if settings.weak_secret:
             logger.warning("JWT_SECRET is weak or default: set a random one (openssl rand -hex 32)")
         admin_password = settings.admin_password.get_secret_value() if settings.admin_password else None
@@ -64,6 +90,8 @@ def create_app(
         logger.info("api started", extra={"env": settings.app_env})
         yield
         shutdown_scheduler(scheduler)
+        if client is not None:
+            await client.close()
         logger.info("api stopped")
 
     app = FastAPI(title="Route Planner API", version="0.1.0", description=DESCRIPTION, lifespan=lifespan)

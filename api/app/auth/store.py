@@ -12,6 +12,10 @@ from typing import Protocol
 from app.auth.models import RefreshToken, User
 
 
+class DuplicateEmailError(Exception):
+    """Raised by add_user/save_user when another account has the email."""
+
+
 class UserStore(Protocol):
     async def add_user(self, user: User) -> None: ...
     async def save_user(self, user: User) -> None: ...
@@ -30,10 +34,16 @@ class MemoryUserStore:
         self._users: dict[str, User] = {}
         self._refresh: dict[str, RefreshToken] = {}
 
+    def _check_email(self, user: User) -> None:
+        if any(u.email == user.email and u.id != user.id for u in self._users.values()):
+            raise DuplicateEmailError(user.email)
+
     async def add_user(self, user: User) -> None:
+        self._check_email(user)
         self._users[user.id] = user
 
     async def save_user(self, user: User) -> None:
+        self._check_email(user)
         self._users[user.id] = user
 
     async def get_user(self, user_id: str) -> User | None:
