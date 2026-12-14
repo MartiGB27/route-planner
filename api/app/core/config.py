@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     app_env: str = "development"  # development, test, production
     log_level: str = "INFO"
 
+    # mongodb://... uses MongoDB; anything else keeps data in memory (lost on restart).
+    database_url: str = "memory"
+    database_name: str = "route_planner"
+    database_timeout_ms: int = 5000
+
     jwt_secret: SecretStr = SecretStr(DEFAULT_SECRET)
     jwt_algorithm: str = "HS256"
     access_token_ttl_min: int = 15
@@ -33,6 +38,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def uses_mongodb(self) -> bool:
+        return self.database_url.startswith(("mongodb://", "mongodb+srv://"))
 
     @property
     def weak_secret(self) -> bool:

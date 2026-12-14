@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.auth.models import RefreshToken, User
 from app.auth.schemas import TokenOut
-from app.auth.store import UserStore
+from app.auth.store import DuplicateEmailError, UserStore
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.security import (
@@ -47,7 +47,10 @@ class AuthService:
             id=str(uuid.uuid4()), email=email, name=name, role=role,
             password_hash=hash_password(password), created_at=now, updated_at=now,
         )
-        await self.store.add_user(user)
+        try:
+            await self.store.add_user(user)
+        except DuplicateEmailError:
+            raise ApiError(409, "email_taken", "An account with this email already exists") from None
         logger.info("user registered", extra={"new_user_id": user.id, "role": role})
         return user
 

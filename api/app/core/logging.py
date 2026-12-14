@@ -26,7 +26,7 @@ MASK = "***"
 
 # Attributes every LogRecord has; anything else came from extra={...}.
 _STANDARD = set(logging.LogRecord("", 0, "", 0, "", None, None).__dict__) | {
-    "message", "asctime", "taskName",
+    "message", "asctime", "taskName", "color_message",
 }
 
 
@@ -71,3 +71,4 @@ def configure_logging(level: str = "INFO") -> None:
         logging.getLogger(name).handlers = []
         logging.getLogger(name).propagate = True
     logging.getLogger("httpx").setLevel(logging.WARNING)  # our clients log calls
+    logging.getLogger("apscheduler").setLevel(logging.WARNING)

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Path, Query, Response
 
 from app.auth.models import Role, User
 from app.auth.schemas import Page, RoleUpdate, UserOut, UserUpdate
-from app.auth.store import UserStore
+from app.auth.store import DuplicateEmailError, UserStore
 from app.core.deps import get_current_user, get_user_store, require_admin
 from app.core.errors import ApiError
 from app.core.security import hash_password
@@ -71,7 +71,10 @@ async def update_user(
         changes["password_hash"] = hash_password(changes.pop("password"))
     changes["updated_at"] = datetime.now(timezone.utc)
     updated = user.model_copy(update=changes)
-    await store.save_user(updated)
+    try:
+        await store.save_user(updated)
+    except DuplicateEmailError:
+        raise ApiError(409, "email_taken", "An account with this email already exists") from None
     return updated
 
 

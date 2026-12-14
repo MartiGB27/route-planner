@@ -21,10 +21,8 @@ dependencies = [
     # Auth
     "pyjwt>=2.8",
     "argon2-cffi>=23.1",
-    # Database driver: add it once the database is chosen, for example
-    #   "motor>=3.5"              (MongoDB)
-    #   "cassandra-driver>=3.29"  (Cassandra)
-    #   "asyncpg>=0.29"           (PostgreSQL)
+    # Database: MongoDB replica set, official async driver
+    "pymongo>=4.13",
 ]
 
 [project.optional-dependencies]
@@ -45,3 +43,4 @@ pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::DeprecationWarning:starlette.*", "ignore::DeprecationWarning:fastapi.*"]
