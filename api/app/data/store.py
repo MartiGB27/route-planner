@@ -34,6 +34,16 @@ NATURAL_KEYS: dict[type[Record], Callable[[Any], tuple]] = {
 }
 
 
+# Names used by GET /admin/data/{kind}
+DATA_KINDS: dict[str, type[Record]] = {
+    "airports": Airport,
+    "routes": Route,
+    "metar": MetarObservation,
+    "taf": TafForecast,
+    "sigmet": Sigmet,
+}
+
+
 def natural_key(record: Record) -> tuple:
     try:
         return NATURAL_KEYS[type(record)](record)
@@ -56,6 +66,7 @@ class Store(Protocol):
     async def metar_series(self, icao: str, start: datetime, end: datetime) -> list[MetarObservation]: ...
     async def latest_taf(self, icao: str) -> TafForecast | None: ...
     async def active_sigmets(self, at: datetime, firs: Sequence[str] | None = None) -> list[Sigmet]: ...
+    async def list_records(self, kind: str, page: int, limit: int) -> tuple[list[Record], int]: ...
     # ETL runs
     async def save_run(self, run: EtlRun) -> None: ...
     async def get_run(self, run_id: str) -> EtlRun | None: ...
@@ -127,6 +138,12 @@ class MemoryStore:
             s for s in self._all(Sigmet)
             if s.valid_from <= at <= s.valid_to and (wanted is None or s.fir_id in wanted)
         ]
+
+    async def list_records(self, kind: str, page: int, limit: int) -> tuple[list[Record], int]:
+        """Stored records of one kind, newest fetch first (raw data view)."""
+        records = sorted(self._all(DATA_KINDS[kind]), key=lambda r: r.fetched_at, reverse=True)
+        start = (page - 1) * limit
+        return records[start:start + limit], len(records)
 
     # --- ETL runs -------------------------------------------------------------
 
