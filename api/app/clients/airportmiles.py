@@ -38,15 +38,17 @@ class AirportMilesClient:
         self,
         http: httpx.AsyncClient,
         base_url: str = DEFAULT_BASE_URL,
+        breaker: Any = None,
         **retry_options: Any,
     ) -> None:
         self._http = http
+        self._breaker = breaker  # optional CircuitBreaker shared by all calls to this source
         self._base_url = base_url.rstrip("/")
         self._retry_options = retry_options  # max_attempts, backoff_base, max_backoff
 
     async def _get(self, path: str) -> dict:
         url = f"{self._base_url}/{path}"
-        data = await request_json(self._http, url, source=SOURCE, **self._retry_options)
+        data = await request_json(self._http, url, source=SOURCE, breaker=self._breaker, **self._retry_options)
         if not isinstance(data, dict):
             raise PermanentError(SOURCE, "expected a JSON object", url=url)
         return data

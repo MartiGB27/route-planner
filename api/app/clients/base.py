@@ -17,7 +17,7 @@ import logging
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from tenacity import (
@@ -29,6 +29,9 @@ from tenacity import (
 )
 
 from app.clients.errors import PermanentError, TransientError, is_transient_status
+
+if TYPE_CHECKING:
+    from app.clients.circuit import CircuitBreaker
 
 logger = logging.getLogger(__name__)
 
@@ -139,12 +142,43 @@ async def request_json(
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     backoff_base: float = DEFAULT_BACKOFF_BASE,
     max_backoff: float = DEFAULT_MAX_BACKOFF,
+    breaker: "CircuitBreaker | None" = None,
 ) -> Any:
     """GET a JSON resource with timeout and retries.
 
     Returns the parsed JSON, or None when the source has no data (204).
     Raises TransientError once attempts run out, PermanentError at once.
+    With a circuit breaker, a paused source raises CircuitOpenError at once.
     """
+    if breaker is None:
+        return await _with_retries(client, url, source=source, params=params, max_attempts=max_attempts,
+                                   backoff_base=backoff_base, max_backoff=max_backoff)
+    breaker.before_call()
+    try:
+        result = await _with_retries(client, url, source=source, params=params, max_attempts=max_attempts,
+                                     backoff_base=backoff_base, max_backoff=max_backoff)
+    except TransientError as exc:
+        breaker.record_failure(exc)
+        if breaker.state == "open":
+            logger.warning("circuit opened", extra={"source": source, "failures": breaker.failures})
+        raise
+    except PermanentError:
+        breaker.record_success()  # the source answered: it is up, the request was wrong
+        raise
+    breaker.record_success()
+    return result
+
+
+async def _with_retries(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    source: str,
+    params: dict[str, Any] | None,
+    max_attempts: int,
+    backoff_base: float,
+    max_backoff: float,
+) -> Any:
     retrying = AsyncRetrying(
         stop=stop_after_attempt(max_attempts),
         wait=_backoff(backoff_base, max_backoff),

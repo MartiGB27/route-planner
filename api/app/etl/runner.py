@@ -11,6 +11,7 @@ import asyncio
 import logging
 import uuid
 
+from app.clients.circuit import BreakerRegistry
 from app.data.models import EtlRun
 from app.data.store import Store
 from app.etl.base import BaseETL, utcnow
@@ -30,9 +31,10 @@ class UnknownSourceError(KeyError):
 
 
 class EtlRunner:
-    def __init__(self, store: Store, etls: dict[str, BaseETL]) -> None:
+    def __init__(self, store: Store, etls: dict[str, BaseETL], breakers: BreakerRegistry | None = None) -> None:
         self.store = store
         self.etls = etls
+        self.breakers = breakers or BreakerRegistry()
         self._locks = {source: asyncio.Lock() for source in etls}
         self._tasks: set[asyncio.Task] = set()  # keep references until done
 
@@ -94,6 +96,9 @@ class EtlRunner:
 
 
 def build_runner(store: Store, settings: EtlSettings, **etl_kwargs) -> EtlRunner:
-    """One instance of each ETL, sharing the store and the settings."""
-    etls = {source: cls(store, settings, **etl_kwargs) for source, cls in ETL_CLASSES.items()}
-    return EtlRunner(store, etls)
+    """One instance of each ETL, sharing the store, the settings and one
+    circuit breaker per external source."""
+    breakers = etl_kwargs.pop("breakers", None) or BreakerRegistry(
+        settings.circuit_failure_threshold, settings.circuit_reset_seconds)
+    etls = {source: cls(store, settings, breakers=breakers, **etl_kwargs) for source, cls in ETL_CLASSES.items()}
+    return EtlRunner(store, etls, breakers)

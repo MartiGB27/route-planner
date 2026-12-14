@@ -32,7 +32,8 @@ class AirportsETL(BaseETL):
 
     async def extract(self, ctx: RunContext, http: httpx.AsyncClient) -> list[tuple[str, dict]]:
         client = AirportMilesClient(
-            http, self.settings.airportmiles_base_url, **self.settings.retry_options()
+            http, self.settings.airportmiles_base_url, breaker=self.breaker("airportmiles"),
+            **self.settings.retry_options(),
         )
         calls: list[tuple[str, str, Any]] = [
             ("country", self.settings.etl_country, lambda: client.get_country(self.settings.etl_country))

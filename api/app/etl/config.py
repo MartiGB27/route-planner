@@ -31,6 +31,9 @@ class EtlSettings(BaseSettings):
     http_max_backoff: float = 30
     http_request_delay_seconds: float = 0.5  # pause between calls to one source
 
+    circuit_failure_threshold: int = 3  # failed calls in a row before pausing a source
+    circuit_reset_seconds: int = 300  # pause length before one trial call
+
     etl_enabled: bool = True
     etl_country: str = "spain"
     etl_airports: str = "BCN,MAD,PMI,AGP,ALC,VLC,SVQ,BIO,IBZ,MAH,LPA,TFS,TFN,ACE,FUE,SCQ,GRO,REU"
