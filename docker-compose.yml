@@ -1,14 +1,14 @@
-# MongoDB replica set of three nodes: the platform's distributed database.
+# The whole platform: the API and a MongoDB replica set of three nodes.
 #
-#   docker compose up -d                   # start it
-#   docker compose ps                      # mongo1 shows "healthy" once a primary is elected
-#   docker compose down                    # stop it (the data stays in the volumes)
-#   docker compose down -v                 # stop it and delete the data
+#   cp .env.example .env                   # once; then set JWT_SECRET and the admin
+#   docker compose up --build              # start everything
+#   docker compose up -d mongo1 mongo2 mongo3   # only the database, to run the API locally
+#   docker compose down                    # stop (the data stays in the volumes)
+#   docker compose down -v                 # stop and delete the data
 #
-# From your computer connect to mongo1 directly:
+# The API container uses the whole replica set (set below), so it survives the
+# loss of one node. From your computer, outside Docker, connect to mongo1:
 #   DATABASE_URL=mongodb://localhost:27017/?directConnection=true
-# From another container of this file (the API, later) use the whole set:
-#   DATABASE_URL=mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0
 
 x-mongo: &mongo
   image: mongo:7
@@ -16,6 +16,18 @@ x-mongo: &mongo
   restart: unless-stopped
 
 services:
+  api:
+    build: ./api
+    env_file: .env
+    environment:
+      DATABASE_URL: mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0
+    ports:
+      - "8000:8000"
+    depends_on:
+      mongo1:
+        condition: service_healthy
+    restart: unless-stopped
+
   mongo1:
     <<: *mongo
     ports:
