@@ -37,6 +37,7 @@ Then start everything with one command:
 docker compose up --build
 ```
 
+- Web interface: http://localhost:8080 (log in with the admin account)
 - API and interactive documentation: http://localhost:8000/docs
 - Health: http://localhost:8000/health
 
@@ -68,6 +69,7 @@ SIGMET after about a minute. After two minutes the analytics have data.
 | Auth and users | `api/app/auth/`, `api/app/users/` | JWT access + rotating refresh tokens, roles, soft delete |
 | Analytics | `api/app/analytics/` | Risk engine and cross-source endpoints, with data freshness |
 | Core | `api/app/core/` | Settings, JSON logs with request id, error format, usage statistics |
+| Web interface | `frontend/` | React + TypeScript (Vite), charts with Recharts; served by nginx, which forwards `/api/` to the API |
 
 ## ETL sources
 
@@ -140,6 +142,25 @@ With `DATABASE_URL=mongodb://localhost:27017/?directConnection=true` in `.env`.
 Set `ETL_ENABLED=false` while coding, so each reload does not call the sources;
 run ETLs by hand from `/docs` instead. `python -m app.etl` runs every ETL once
 against the real sources with in-memory storage.
+
+### Web interface
+
+```bash
+cd frontend
+npm install
+npm run dev            # http://localhost:5173, calls the API on :8000 through /api
+```
+
+Node 20 or newer. `npm run build` type-checks and builds the static files
+that the Docker image serves.
+
+| Page | For | Shows |
+|---|---|---|
+| Planner | users | Route briefing (origin now, destination at arrival, en route), decision, alternative airports |
+| Insights | users | Conditions by airport size; passengers (AirportMiles) and time in bad weather (METAR) overlaid, with their correlation; weather time series; SIGMETs |
+| ETL | admins | Run each source, follow the run, history |
+| Monitor | admins | Health of the database, sources and circuit breakers; usage per endpoint and user |
+| Users, Raw data | admins | User management; stored records as the ETL saved them |
 
 ## Tests
 

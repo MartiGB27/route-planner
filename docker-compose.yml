@@ -1,7 +1,7 @@
 # The whole platform: the API and a MongoDB replica set of three nodes.
 #
 #   cp .env.example .env                   # once; then set JWT_SECRET and the admin
-#   docker compose up --build              # start everything
+#   docker compose up --build              # start everything: UI on http://localhost:8080
 #   docker compose up -d mongo1 mongo2 mongo3   # only the database, to run the API locally
 #   docker compose down                    # stop (the data stays in the volumes)
 #   docker compose down -v                 # stop and delete the data
@@ -26,6 +26,14 @@ services:
     depends_on:
       mongo1:
         condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
     restart: unless-stopped
 
   mongo1:
