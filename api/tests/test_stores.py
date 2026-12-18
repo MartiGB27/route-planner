@@ -170,3 +170,20 @@ async def test_retention_indexes(store):
     await store.init()
     info = await store.db["metar"].index_information()
     assert info["ttl_obs_time"]["expireAfterSeconds"] == 10 * 86_400
+
+
+async def test_batch_latest_per_airport(store):
+    from app.data.models import Route, TafForecast
+    later = T0 + timedelta(minutes=30)
+    await store.upsert([metar(10), metar(11),
+                        MetarObservation(icao="LEMD", obs_time=T0, raw="METAR LEMD", fetched_at=T0)])
+    latest = await store.latest_metars(["lebl", "LEMD", "LEZG"])
+    assert set(latest) == {"LEBL", "LEMD"} and latest["LEBL"].obs_time.hour == 11
+    for issue in (T0, later):
+        await store.upsert([TafForecast(icao="LEBL", issue_time=issue, valid_from=issue,
+                                        valid_to=issue + timedelta(hours=24), raw="TAF", periods=[], fetched_at=issue)])
+    assert (await store.latest_tafs(["LEBL"]))["LEBL"].issue_time == later
+    assert await store.latest_tafs([]) == {}
+    await store.upsert([Route(origin="BCN", dest="MAD", distance_km=484, fetched_at=T0),
+                        Route(origin="MAD", dest="BCN", distance_km=484, fetched_at=T0)])
+    assert list(await store.routes_from("bcn")) == ["MAD"]

@@ -120,9 +120,10 @@ class AnalyticsService:
                            details={"hint": "only airports loaded by the 'airports' ETL are known"})
         return airport
 
-    async def route(self, a: Airport, b: Airport) -> tuple[dict, Route | None]:
-        """Stored route data, or an estimate from the coordinates."""
-        stored = await self.store.get_route(a.iata, b.iata)
+    async def route(self, a: Airport, b: Airport, known: dict[str, Route] | None = None) -> tuple[dict, Route | None]:
+        """Stored route data, or an estimate from the coordinates. `known` are the
+        routes from `a` already loaded (to avoid one query per destination)."""
+        stored = known.get(b.iata) if known is not None else await self.store.get_route(a.iata, b.iata)
         if stored:
             return {"distance_km": stored.distance_km, "flight_time_min": stored.flight_time_min
                     or geo.estimated_flight_minutes(stored.distance_km),
@@ -173,8 +174,9 @@ class AnalyticsService:
         arrival = departure + timedelta(minutes=route["flight_time_min"])
 
         metar = await self.store.latest_metar(a.icao) if a.icao else None
-        origin_taf = await self.store.latest_taf(a.icao) if a.icao else None
-        dest_taf = await self.store.latest_taf(b.icao) if b.icao else None
+        tafs_by_icao = await self.store.latest_tafs([i for i in (a.icao, b.icao) if i])
+        origin_taf = tafs_by_icao.get(a.icao) if a.icao else None
+        dest_taf = tafs_by_icao.get(b.icao) if b.icao else None
 
         # Origin: the observation for a departure now, the forecast for a later one.
         # A missing or too old observation falls back to the forecast.
@@ -236,22 +238,26 @@ class AnalyticsService:
         departure = departure_at or now
         a, b = await self.airport(origin), await self.airport(dest)
         quality = DataQuality(now)
+        nearby = [
+            (c, km) for c in await self.store.list_airports(b.country_code)
+            if c.iata not in (a.iata, b.iata) and c.icao and c.size in ("large", "medium")
+            and (km := geo.haversine_km(b.latitude, b.longitude, c.latitude, c.longitude)) <= max_distance_km
+        ]
+        # Three round trips for all candidates instead of three per candidate.
+        icaos = [c.icao for c, _ in nearby]
+        tafs, metars = await self.store.latest_tafs(icaos), await self.store.latest_metars(icaos)
+        routes = await self.store.routes_from(a.iata)
         candidates = []
-        for c in await self.store.list_airports(b.country_code):
-            if c.iata in (a.iata, b.iata) or not c.icao or c.size not in ("large", "medium"):
-                continue
-            km_to_dest = geo.haversine_km(b.latitude, b.longitude, c.latitude, c.longitude)
-            if km_to_dest > max_distance_km:
-                continue
-            route, _ = await self.route(a, c)
+        for c, km_to_dest in nearby:
+            route, _ = await self.route(a, c, known=routes)
             arrival = departure + timedelta(minutes=route["flight_time_min"])
-            taf = await self.store.latest_taf(c.icao)
+            taf = tafs.get(c.icao)
             risk = rate_taf_at(taf, arrival)
             if risk.level == "unknown":
                 # No forecast: the latest observation only stands in for an arrival soon.
                 if arrival - now > NEAR_TERM:
                     continue
-                metar = await self.store.latest_metar(c.icao)
+                metar = metars.get(c.icao)
                 risk = rate_metar(metar, now, self.metar_max_age)
                 if metar is None or risk.level == "unknown":
                     continue  # no usable weather: cannot be recommended
@@ -288,8 +294,10 @@ class AnalyticsService:
             raise ApiError(404, "country_not_found", f"No airports stored for country {country_code.upper()}")
         by_size: dict[str, Counter] = defaultdict(Counter)
         rows = []
+        # One aggregation for every airport instead of one query per airport.
+        metars = await self.store.latest_metars([a.icao for a in airports if a.icao])
         for a in airports:
-            metar = await self.store.latest_metar(a.icao) if a.icao else None
+            metar = metars.get(a.icao) if a.icao else None
             if metar is None:
                 continue
             fresh = now - metar.obs_time <= self.metar_max_age

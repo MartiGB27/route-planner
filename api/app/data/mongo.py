@@ -171,6 +171,29 @@ class MongoStore:
         doc = await self.db["taf"].find_one({"icao": icao.upper()}, sort=[("issue_time", DESCENDING)])
         return from_document(TafForecast, doc)
 
+    async def _latest_per_icao(self, name: str, model: type, icaos: Sequence[str], time_field: str) -> dict:
+        """The newest document of each airport in one aggregation, instead of one
+        query per airport. The (icao, time) index serves the sort."""
+        codes = sorted({i.upper() for i in icaos if i})
+        if not codes:
+            return {}
+        cursor = await self.db[name].aggregate([
+            {"$match": {"icao": {"$in": codes}}},
+            {"$sort": {"icao": 1, time_field: -1}},
+            {"$group": {"_id": "$icao", "doc": {"$first": "$$ROOT"}}},
+        ])
+        return {row["_id"]: from_document(model, row["doc"]) for row in await cursor.to_list()}
+
+    async def latest_metars(self, icaos: Sequence[str]) -> dict[str, MetarObservation]:
+        return await self._latest_per_icao("metar", MetarObservation, icaos, "obs_time")
+
+    async def latest_tafs(self, icaos: Sequence[str]) -> dict[str, TafForecast]:
+        return await self._latest_per_icao("taf", TafForecast, icaos, "issue_time")
+
+    async def routes_from(self, origin: str) -> dict[str, Route]:
+        docs = await self.db["routes"].find({"origin": origin.upper()}).to_list()
+        return {d["dest"]: from_document(Route, d) for d in docs}
+
     async def active_sigmets(self, at: datetime, firs: Sequence[str] | None = None) -> list[Sigmet]:
         query: dict = {"valid_from": {"$lte": at}, "valid_to": {"$gte": at}}
         if firs:
