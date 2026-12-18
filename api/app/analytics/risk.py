@@ -19,7 +19,7 @@ probability under 40 % counts one level lower (severe becomes caution).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.data.models import MetarObservation, Sigmet, TafForecast, TafPeriod
 from app.etl.transform.common import flight_category
@@ -115,11 +115,20 @@ def metar_conditions(m: MetarObservation) -> Conditions:
                       m.visibility_m, m.ceiling_ft, m.weather)
 
 
-def rate_metar(m: MetarObservation | None) -> RiskResult:
+def rate_metar(m: MetarObservation | None, now: datetime | None = None,
+               max_age: timedelta | None = None) -> RiskResult:
+    """Rate an observation. With now and max_age, an observation older than
+    max_age is not rated: old weather is not the weather now."""
     if m is None:
         return RiskResult("unknown", ["no METAR stored for this airport"])
+    basis = f"METAR {m.icao} observed {m.obs_time.isoformat()}"
+    if now is not None and max_age is not None and now - m.obs_time > max_age:
+        age = round((now - m.obs_time).total_seconds() / 60)
+        limit = round(max_age.total_seconds() / 60)
+        return RiskResult("unknown", [f"the latest METAR is {age} min old (limit {limit} min): too old to rate"],
+                          basis=basis)
     result = rate_conditions(metar_conditions(m))
-    result.basis = f"METAR {m.icao} observed {m.obs_time.isoformat()}"
+    result.basis = basis
     return result
 
 
@@ -162,8 +171,11 @@ def rate_taf_at(taf: TafForecast | None, at: datetime) -> RiskResult:
     if taf is None:
         return RiskResult("unknown", ["no TAF stored for this airport"])
     basis = f"TAF {taf.icao} issued {taf.issue_time.isoformat()} for {at.isoformat()}"
-    if not taf.valid_from <= at < taf.valid_to:
-        return RiskResult("unknown", ["the TAF does not cover this time"], basis=basis)
+    if at >= taf.valid_to:
+        return RiskResult("unknown", [f"no forecast that far ahead: the TAF ends at {taf.valid_to:%d %b %H:%M} UTC"],
+                          basis=basis)
+    if at < taf.valid_from:
+        return RiskResult("unknown", [f"the TAF only starts at {taf.valid_from:%d %b %H:%M} UTC"], basis=basis)
     base = taf_base_at(taf, at)
     if base is None:
         return RiskResult("unknown", ["no base forecast at this time"], basis=basis)
@@ -204,18 +216,23 @@ def rate_sigmets(crossing: list[Sigmet]) -> RiskResult:
 
 DECISIONS = {
     "propose_alternatives": "The destination is forecast severe at arrival: consider an alternative airport.",
-    "expect_departure_delay": "The origin is severe now: expect a delay before departure.",
+    "expect_departure_delay": "The origin is severe at departure time: expect a delay before departure.",
     "proceed_with_caution": "Conditions call for caution somewhere on the route.",
     "proceed": "No significant weather found.",
     "insufficient_data": "There is not enough weather data to rate this route.",
+    "beyond_forecast": "No forecast covers this time yet: TAFs reach about 24 to 30 hours ahead.",
 }
 
 
-def route_decision(origin: RiskResult, destination: RiskResult, enroute: RiskResult) -> str:
+def route_decision(origin: RiskResult, destination: RiskResult, enroute: RiskResult,
+                   beyond_forecast: bool = False) -> str:
+    """beyond_forecast: the departure or the arrival is later than the forecasts reach."""
     if destination.level == "severe":
         return "propose_alternatives"
     if origin.level == "severe":
         return "expect_departure_delay"
+    if beyond_forecast:
+        return "beyond_forecast"
     overall = worst(origin.level, destination.level, enroute.level)
     if overall == "unknown" or "unknown" in (origin.level, destination.level):
         return "insufficient_data" if overall in ("unknown", "ok") else "proceed_with_caution"

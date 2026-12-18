@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, query } from "../api";
 import { Card, ErrorBox, Freshness, RiskBadge } from "../components/ui";
-import { localInputToIso, when } from "../format";
+import { localInputHoursFromNow, localInputToIso, utc, when } from "../format";
 import { useApi } from "../hooks";
 import type { Alternatives, Briefing, Overview, Risk } from "../types";
 
@@ -11,7 +11,11 @@ const DECISION_TONE: Record<string, string> = {
   proceed_with_caution: "caution",
   proceed: "ok",
   insufficient_data: "unknown",
+  beyond_forecast: "unknown",
 };
+
+// TAFs reach 24 to 30 hours ahead: later departures cannot be rated.
+const MAX_HOURS_AHEAD = 30;
 
 export function PlannerPage() {
   // Airports with weather data, as suggestions for the two fields.
@@ -68,13 +72,15 @@ export function PlannerPage() {
           </label>
           <label>
             Departure (your local time; empty = now)
-            <input type="datetime-local" value={departure} onChange={(e) => setDeparture(e.target.value)} />
+            <input type="datetime-local" value={departure} onChange={(e) => setDeparture(e.target.value)}
+                   min={localInputHoursFromNow(0)} max={localInputHoursFromNow(MAX_HOURS_AHEAD)} />
           </label>
           <button type="submit" disabled={busy}>{busy ? "Checking…" : "Get briefing"}</button>
           <datalist id="airports">
             {overview.data?.airports.map((a) => <option key={a.iata} value={a.iata}>{a.size ?? ""}</option>)}
           </datalist>
         </form>
+        <p className="note">Weather forecasts (TAF) reach 24 to 30 hours ahead, so departures can be planned up to {MAX_HOURS_AHEAD} hours from now.</p>
         <ErrorBox error={error} />
       </Card>
 
@@ -95,8 +101,11 @@ function BriefingView({ briefing: b, onAlternatives }: { briefing: Briefing; onA
             {b.route.distance_km} km · {b.route.flight_time_min} min
             {b.route.source === "estimated" ? " (estimated)" : ""}
             {b.route.co2_kg_per_passenger ? ` · ${b.route.co2_kg_per_passenger} kg CO₂ per passenger` : ""}
-            {" "}· departs {when(b.departure_at)}, arrives {when(b.arrival_at)}
+            {" "}· departs {when(b.departure_at)} ({utc(b.departure_at)}), arrives {when(b.arrival_at)} ({utc(b.arrival_at)})
           </div>
+          {b.decision === "beyond_forecast" && b.forecast_until && (
+            <div className="small">The forecasts for these airports end at {when(b.forecast_until)} ({utc(b.forecast_until)}).</div>
+          )}
         </div>
         {b.decision !== "propose_alternatives" && (
           <button className="secondary" onClick={onAlternatives}>Show alternative airports</button>
@@ -104,9 +113,14 @@ function BriefingView({ briefing: b, onAlternatives }: { briefing: Briefing; onA
       </div>
 
       <div className="grid">
-        <RiskCard title={`Origin now · ${b.origin.iata}`} subtitle={b.origin.name} risk={b.origin_now.risk}
-                  raw={b.origin_now.raw_metar} rawLabel="METAR" />
-        <RiskCard title={`Destination at arrival · ${b.destination.iata}`} subtitle={b.destination.name}
+        {b.origin_at_departure.source === "observation" ? (
+          <RiskCard title={`Origin now · ${b.origin.iata}`} subtitle={`${b.origin.name} · latest observation`}
+                    risk={b.origin_at_departure.risk} raw={b.origin_at_departure.raw_metar} rawLabel="METAR" />
+        ) : (
+          <RiskCard title={`Origin at departure · ${b.origin.iata}`} subtitle={`${b.origin.name} · forecast for ${utc(b.departure_at)}`}
+                    risk={b.origin_at_departure.risk} raw={b.origin_at_departure.raw_taf} rawLabel="TAF" />
+        )}
+        <RiskCard title={`Destination at arrival · ${b.destination.iata}`} subtitle={`${b.destination.name} · forecast for ${utc(b.arrival_at)}`}
                   risk={b.destination_at_arrival.risk} raw={b.destination_at_arrival.raw_taf} rawLabel="TAF" />
         <RiskCard title="En route" subtitle={`${b.en_route.sigmets} SIGMET(s) crossing the route`} risk={b.en_route.risk} />
       </div>

@@ -56,9 +56,13 @@ class RouteInfo(BaseModel):
                     "at ~780 km/h plus 25 minutes")
 
 
-class OriginNow(BaseModel):
+class OriginAtDeparture(BaseModel):
     risk: Risk
+    source: Literal["observation", "forecast"] = Field(
+        description="observation: the latest METAR (departure within the next hour); "
+                    "forecast: the TAF at the departure time")
     raw_metar: str | None
+    raw_taf: str | None
     flight_category: str | None
 
 
@@ -78,12 +82,15 @@ class BriefingOut(BaseModel):
     route: RouteInfo
     departure_at: datetime
     arrival_at: datetime = Field(description="departure_at + flight_time_min")
-    origin_now: OriginNow = Field(description="Latest METAR at the origin")
+    forecast_until: datetime | None = Field(
+        None, description="End of the shorter of the two TAFs: later departures cannot be rated")
+    origin_at_departure: OriginAtDeparture = Field(
+        description="Weather at the origin at departure: METAR if leaving within the hour, else TAF")
     destination_at_arrival: DestinationAtArrival = Field(description="TAF of the destination at arrival_at")
     en_route: EnRoute
     overall_level: Level = Field(description="The worst of the three ratings")
     decision: Literal["propose_alternatives", "expect_departure_delay",
-                      "proceed_with_caution", "proceed", "insufficient_data"]
+                      "proceed_with_caution", "proceed", "insufficient_data", "beyond_forecast"]
     decision_text: str
     data_quality: DataQuality
 
@@ -94,8 +101,10 @@ class BriefingOut(BaseModel):
                         "latitude": 40.47, "longitude": -3.56, "size": "large"},
         "route": {"distance_km": 484, "flight_time_min": 80, "co2_kg_per_passenger": 111, "source": "airportmiles"},
         "departure_at": "2026-12-14T02:00:00Z", "arrival_at": "2026-12-14T03:20:00Z",
-        "origin_now": {"risk": {"level": "ok", "reasons": [], "basis": "METAR LEBL ..."},
-                       "raw_metar": "METAR LEBL 140130Z 32010KT CAVOK 08/03 Q1026", "flight_category": "VFR"},
+        "forecast_until": "2026-12-15T06:00:00Z",
+        "origin_at_departure": {"risk": {"level": "ok", "reasons": [], "basis": "METAR LEBL ..."},
+                                "source": "observation", "raw_metar": "METAR LEBL 140130Z 32010KT CAVOK 08/03 Q1026",
+                                "raw_taf": None, "flight_category": "VFR"},
         "destination_at_arrival": {"risk": {"level": "severe", "reasons": [
             "TEMPO 40%: LIFR: ceiling under 500 ft or visibility under 1 statute mile"], "basis": "TAF LEMD ..."},
             "raw_taf": "TAF LEMD 131100Z ..."},

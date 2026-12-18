@@ -9,6 +9,25 @@ export function when(iso: string | null | undefined): string {
   return iso ? dateTime.format(new Date(iso)) : "—";
 }
 
+const utcTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "UTC",
+  hourCycle: "h23",
+});
+
+/** Time in UTC, the reference in aviation: "13:10 UTC". */
+export function utc(iso: string | null | undefined): string {
+  return iso ? `${utcTime.format(new Date(iso))} UTC` : "—";
+}
+
+/** Value for a datetime-local input (local time), hours from now. */
+export function localInputHoursFromNow(hours: number): string {
+  const d = new Date(Date.now() + hours * 3_600_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function age(minutes: number | null | undefined): string {
   if (minutes === null || minutes === undefined) return "—";
   if (minutes < 60) return `${minutes} min`;
