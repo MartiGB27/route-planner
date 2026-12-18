@@ -180,6 +180,15 @@ and builds the image on every push and pull request.
 - Failure scenarios and the demo script: [`docs/failure-scenario.md`](docs/failure-scenario.md)
 - Load test and results: [`loadtest/README.md`](loadtest/README.md)
 
+## Security notes
+
+- MongoDB runs without authentication inside the Docker network and is published
+  only on `127.0.0.1:27017`, for local development. A real deployment would enable
+  access control with a replica-set key file and not publish the port at all.
+- The first admin comes from `ADMIN_EMAIL` / `ADMIN_PASSWORD` and is created only if
+  that email has no account. Changing `ADMIN_PASSWORD` later does not change the
+  stored password (the API logs a warning).
+
 ## Configuration
 
 Every setting is an environment variable; `.env.example` lists them all with

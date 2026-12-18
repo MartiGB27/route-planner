@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     database_url: str = "memory"
     database_name: str = "route_planner"
     database_timeout_ms: int = 5000
+    metar_retention_days: int = 35  # MongoDB deletes older METARs by itself
 
     jwt_secret: SecretStr = SecretStr(DEFAULT_SECRET)
     jwt_algorithm: str = "HS256"

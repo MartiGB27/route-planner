@@ -69,7 +69,14 @@ class AuthService:
             if await self.store.count_admins() == 0:
                 logger.warning("no admin account: set ADMIN_EMAIL and ADMIN_PASSWORD")
             return
-        if await self.store.get_user_by_email(email):
+        existing = await self.store.get_user_by_email(email)
+        if existing:
+            # ADMIN_* only create the first admin; they never overwrite an account.
+            if existing.role != "admin" or not existing.active:
+                logger.warning("ADMIN_EMAIL belongs to an account that is not an active admin; nothing changed")
+            elif not verify_password(existing.password_hash, password):
+                logger.warning("ADMIN_PASSWORD differs from the stored password of ADMIN_EMAIL: the stored one "
+                               "is kept. Change it with PUT /users/{id} or delete the database to start over")
             return
         await self.register(email, "Administrator", password, role="admin")
         logger.info("initial admin created")

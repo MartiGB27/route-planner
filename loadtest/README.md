@@ -1,7 +1,11 @@
 # Load test (N2)
 
-Locust, against our own API only. Two analytics endpoints and `/health`, at
-two load levels, 60 seconds each.
+Locust, against our own API only: the route briefing, the country overview,
+the alternatives, the SIGMETs and `/health`, at two load levels, 60 seconds each.
+
+Measure **before** applying the `perf/batch-latest-weather` branch (overview and
+alternatives make one database query per airport), then apply it and measure
+again: that is the improvement to report.
 
 ## Setup
 
@@ -51,6 +55,10 @@ in the report.
 | briefing (before) | 50 | | | | |
 | briefing (after) | 10 | | | | |
 | briefing (after) | 50 | | | | |
+| overview (before) | 10 | | | | |
+| overview (before) | 50 | | | | |
+| overview (after) | 10 | | | | |
+| overview (after) | 50 | | | | |
 | sigmets (before) | 10 | | | | |
 | sigmets (before) | 50 | | | | |
 | sigmets (after) | 10 | | | | |

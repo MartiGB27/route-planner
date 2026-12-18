@@ -231,3 +231,18 @@ def test_json_logs_mask_secrets():
     line = json.loads(JsonFormatter().format(record))
     assert line["password"] == "***" and line["payload"]["refresh_token"] == "***"
     assert line["payload"]["email"] == "a@b.c" and "request_id" in line
+
+
+async def test_seed_admin_never_overwrites_and_warns(caplog):
+    from app.auth.service import AuthService
+    from app.auth.store import MemoryUserStore
+    from app.core.security import verify_password
+
+    store = MemoryUserStore()
+    auth = AuthService(store, Settings(_env_file=None, jwt_secret="t" * 40))
+    await auth.seed_admin("boss@test.dev", "first-password-1")
+    with caplog.at_level(logging.WARNING):
+        await auth.seed_admin("boss@test.dev", "second-password-2")
+    assert "ADMIN_PASSWORD differs" in caplog.text
+    stored = await store.get_user_by_email("boss@test.dev")
+    assert verify_password(stored.password_hash, "first-password-1")

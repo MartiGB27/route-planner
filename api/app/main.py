@@ -89,7 +89,8 @@ def create_app(
 
         client = create_client(settings.database_url, settings.database_timeout_ms)
         database = client[settings.database_name]
-        store, user_store = MongoStore(database), MongoUserStore(database)
+        store = MongoStore(database, metar_retention_days=settings.metar_retention_days)
+        user_store = MongoUserStore(database)
     store = store or MemoryStore()
     user_store = user_store or MemoryUserStore()
 

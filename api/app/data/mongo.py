@@ -19,7 +19,7 @@ from typing import Any
 
 from pymongo import ASCENDING, DESCENDING, AsyncMongoClient, ReplaceOne
 from pymongo.asynchronous.database import AsyncDatabase
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from app.auth.models import RefreshToken, User
 from app.auth.store import DuplicateEmailError
@@ -82,9 +82,26 @@ async def _page(collection, query: dict, sort: list, page: int, limit: int) -> t
     return await cursor.to_list(), await collection.count_documents(query)
 
 
+DAY = 86_400
+TAF_SIGMET_KEEP_DAYS = 7  # kept this long after they stop being valid
+
+
+async def ttl_index(collection, field: str, seconds: int) -> None:
+    """MongoDB deletes a document `seconds` after the date in `field`.
+    If the index exists with another duration (the setting changed), update it."""
+    try:
+        await collection.create_index(field, expireAfterSeconds=seconds, name=f"ttl_{field}")
+    except OperationFailure as exc:
+        if exc.code not in (85, 86):  # IndexOptionsConflict, IndexKeySpecsConflict
+            raise
+        await collection.database.command(
+            "collMod", collection.name, index={"name": f"ttl_{field}", "expireAfterSeconds": seconds})
+
+
 class MongoStore:
-    def __init__(self, db: AsyncDatabase) -> None:
+    def __init__(self, db: AsyncDatabase, metar_retention_days: int = 35) -> None:
         self.db = db
+        self.metar_retention_days = metar_retention_days
         self.runs = db["etl_runs"]
         self.statuses = db["source_status"]
 
@@ -98,6 +115,11 @@ class MongoStore:
             await self.db[name].create_index([("fetched_at", DESCENDING)])
         await self.runs.create_index([("source", ASCENDING), ("created_at", DESCENDING)])
         await self.runs.create_index([("status", ASCENDING)])
+        # Retention: old observations go, and forecasts and warnings a week after they expire.
+        # The analytics allow 31-day ranges, so METARs are kept a little longer than that.
+        await ttl_index(self.db["metar"], "obs_time", self.metar_retention_days * DAY)
+        await ttl_index(self.db["taf"], "valid_to", TAF_SIGMET_KEEP_DAYS * DAY)
+        await ttl_index(self.db["sigmet"], "valid_to", TAF_SIGMET_KEEP_DAYS * DAY)
 
     # --- data -----------------------------------------------------------------
 

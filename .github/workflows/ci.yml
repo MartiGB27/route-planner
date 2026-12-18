@@ -35,11 +35,30 @@ jobs:
       - name: Tests (in-memory and MongoDB stores)
         run: python -m pytest -q
 
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Type-check and build
+        run: npm run build
+
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build the API image
-        run: docker build -t route-planner-api ./api
+      - name: Build the images
+        run: |
+          docker build -t route-planner-api ./api
+          docker build -t route-planner-frontend ./frontend
       - name: Check the compose file
         run: cp .env.example .env && docker compose config --quiet

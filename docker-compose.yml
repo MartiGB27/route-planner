@@ -38,8 +38,10 @@ services:
 
   mongo1:
     <<: *mongo
+    # Published on 127.0.0.1 only, for local development: other machines on the
+    # network cannot reach it. MongoDB runs without authentication here (see README).
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo1-data:/data/db
     depends_on:

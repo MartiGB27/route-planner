@@ -2,8 +2,10 @@
 external sources: the analytics read from MongoDB.
 
 Each simulated user logs in once, then keeps calling:
-- the route briefing (analytics, the heaviest endpoint), with routes chosen at random,
-- the active SIGMETs (analytics, lighter),
+- the route briefing, with routes chosen at random,
+- the country overview and the alternatives (one query per airport: the
+  bottleneck to measure before and after the batch-query improvement),
+- the active SIGMETs,
 - /health.
 
 Run it headless, 60 seconds per load level, and keep the CSV results:
@@ -67,6 +69,16 @@ class PlannerUser(HttpUser):
         origin, dest = random.choice(ROUTES)
         self.client.get(f"/analytics/routes/{origin}/{dest}/briefing",
                         name="/analytics/routes/{origin}/{dest}/briefing")
+
+    @task(3)
+    def country_overview(self):
+        self.client.get("/analytics/countries/ES/overview", name="/analytics/countries/{code}/overview")
+
+    @task(2)
+    def alternatives(self):
+        origin, dest = random.choice(ROUTES)
+        self.client.get(f"/analytics/routes/{origin}/{dest}/alternatives?max_distance_km=600",
+                        name="/analytics/routes/{origin}/{dest}/alternatives")
 
     @task(2)
     def active_sigmets(self):
