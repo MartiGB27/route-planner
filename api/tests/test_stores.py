@@ -158,3 +158,15 @@ async def test_refresh_tokens_revoke_by_family(users):
     assert (await users.get_refresh("h3")).revoked_at is None
     await users.revoke_user_tokens("u", T0)
     assert (await users.get_refresh("h3")).revoked_at is not None
+
+
+async def test_retention_indexes(store):
+    if not hasattr(store, "db"):
+        pytest.skip("retention is done by MongoDB TTL indexes")
+    info = await store.db["metar"].index_information()
+    assert info["ttl_obs_time"]["expireAfterSeconds"] == 35 * 86_400
+    assert "ttl_valid_to" in await store.db["taf"].index_information()
+    store.metar_retention_days = 10  # the setting changed: init() updates the index
+    await store.init()
+    info = await store.db["metar"].index_information()
+    assert info["ttl_obs_time"]["expireAfterSeconds"] == 10 * 86_400
