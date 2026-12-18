@@ -172,17 +172,34 @@ class MongoStore:
         return from_document(TafForecast, doc)
 
     async def _latest_per_icao(self, name: str, model: type, icaos: Sequence[str], time_field: str) -> dict:
-        """The newest document of each airport in one aggregation, instead of one
-        query per airport. The (icao, time) index serves the sort."""
+        """The newest document of each airport in two round trips, whatever the
+        number of airports, instead of one query per airport.
+
+        1. The newest time per airport. The $group only takes the first value of
+           an indexed field after sorting like the (icao, time) index, so MongoDB
+           answers it from the index alone (DISTINCT_SCAN): one index entry per
+           airport, however much history is stored.
+        2. Exactly those documents, by (icao, time).
+
+        Grouping whole documents ($first: "$$ROOT") would read every stored
+        observation of every airport, which grows with the retained history."""
         codes = sorted({i.upper() for i in icaos if i})
         if not codes:
             return {}
-        cursor = await self.db[name].aggregate([
+        collection = self.db[name]
+        cursor = await collection.aggregate([
             {"$match": {"icao": {"$in": codes}}},
             {"$sort": {"icao": 1, time_field: -1}},
-            {"$group": {"_id": "$icao", "doc": {"$first": "$$ROOT"}}},
+            {"$group": {"_id": "$icao", "newest": {"$first": f"${time_field}"}}},
         ])
-        return {row["_id"]: from_document(model, row["doc"]) for row in await cursor.to_list()}
+        newest = await cursor.to_list()
+        if not newest:
+            return {}
+        docs = await collection.find(
+            {"$or": [{"icao": row["_id"], time_field: row["newest"]} for row in newest]}
+        ).to_list()
+        # (icao, time) is the natural key, so there is one document per airport.
+        return {doc["icao"]: from_document(model, doc) for doc in docs}
 
     async def latest_metars(self, icaos: Sequence[str]) -> dict[str, MetarObservation]:
         return await self._latest_per_icao("metar", MetarObservation, icaos, "obs_time")
