@@ -136,6 +136,28 @@ class AnalyticsService:
         active = await self.store.active_sigmets(at, self.settings.firs)
         return [s for s in active if geo.sigmet_covers(s, points)]
 
+    # --- 0. airports to choose from ------------------------------------------------------
+
+    async def airport_list(self, country_code: str, weather_only: bool) -> dict:
+        """Stored airports of a country. 'weather' marks the ones the weather ETLs
+        follow (ETL_AIRPORTS): only those can be rated."""
+        followed = set(self.settings.airports)
+        size_rank = {"large": 0, "medium": 1, "small": 2}
+        items = []
+        for a in await self.store.list_airports(country_code):
+            weather = a.iata in followed and bool(a.icao)
+            if weather_only and not weather:
+                continue
+            items.append({**_airport_brief(a), "country_code": a.country_code,
+                          "passengers": a.passengers, "weather": weather})
+        items.sort(key=lambda i: (not i["weather"], size_rank.get(i["size"] or "", 3), i["city"] or i["name"]))
+        return {
+            "country_code": country_code.upper(),
+            "total": len(items),
+            "with_weather": sum(1 for i in items if i["weather"]),
+            "items": items,
+        }
+
     # --- 1. route briefing (airports + route + METAR + TAF + SIGMET) ---------------
 
     async def route_briefing(self, origin: str, dest: str, departure_at: datetime | None) -> dict:

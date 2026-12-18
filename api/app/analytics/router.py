@@ -12,6 +12,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Path, Query, Request
 
 from app.analytics.schemas import (
+    AirportList,
     AlternativesOut,
     BriefingOut,
     OverviewOut,
@@ -50,6 +51,17 @@ def utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+@router.get("/airports", response_model=AirportList, responses=ERRORS)
+async def airport_list(
+    country: str = Query("ES", pattern=r"^[A-Za-z]{2}$"),
+    weather_only: bool = Query(False, description="Only airports followed by the weather ETLs"),
+    analytics: AnalyticsService = Depends(service),
+):
+    """**AirportMiles.** Stored airports of a country with name and city, to choose a
+    route from. Airports followed by the weather ETLs come first."""
+    return await analytics.airport_list(country, weather_only)
 
 
 @router.get("/routes/{origin}/{dest}/briefing", response_model=BriefingOut, responses=ERRORS)

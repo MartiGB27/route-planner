@@ -89,6 +89,13 @@ export interface Alternatives {
   data_quality: DataQuality;
 }
 
+export interface AirportList {
+  country_code: string;
+  total: number;
+  with_weather: number;
+  items: (AirportBrief & { country_code: string; passengers: number | null; weather: boolean })[];
+}
+
 export interface Overview {
   country_code: string;
   airports_stored: number;

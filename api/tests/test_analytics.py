@@ -208,3 +208,14 @@ def test_alternatives_for_a_later_arrival_need_a_forecast(client):
                       "&departure_at=2026-12-14T07:00:00Z").json()
     # Zaragoza has no TAF: its METAR says nothing about an arrival five hours from now.
     assert [a["airport"]["iata"] for a in body["alternatives"]] == ["VLC"]
+
+
+# --- airport list ------------------------------------------------------------------------
+
+def test_airport_list_puts_followed_airports_first(client):
+    body = client.get("/analytics/airports?country=es").json()
+    assert body["total"] == 5 and body["with_weather"] == 4  # GRO is stored but not followed
+    assert [a["iata"] for a in body["items"]][-1] == "GRO"
+    assert body["items"][0]["size"] == "large" and body["items"][0]["weather"]
+    only = client.get("/analytics/airports?weather_only=true").json()
+    assert "GRO" not in [a["iata"] for a in only["items"]]
