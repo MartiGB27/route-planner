@@ -54,6 +54,14 @@ def test_weather_codes():
     assert fog.level == "caution" and fog.reasons == ["freezing fog"]  # not also "fog"
 
 
+def test_old_metar_is_not_rated():
+    m = MetarObservation(icao="LEBL", obs_time=T, flight_category="VFR", wind_speed_kt=10,
+                         raw="METAR LEBL", fetched_at=T)
+    assert rate_metar(m, now=h(1), max_age=timedelta(minutes=90)).level == "ok"
+    old = rate_metar(m, now=h(3), max_age=timedelta(minutes=90))
+    assert old.level == "unknown" and "180 min old" in old.reasons[0]
+
+
 def test_no_data_is_unknown():
     assert rate_conditions(Conditions()).level == "unknown"
     assert rate_metar(None).level == "unknown"
@@ -99,7 +107,8 @@ def test_fm_and_becmg_change_the_base():
 
 
 def test_time_outside_the_taf_is_unknown():
-    assert rate_taf_at(taf(BASE_VFR), h(30)).level == "unknown"
+    beyond = rate_taf_at(taf(BASE_VFR), h(30))
+    assert beyond.level == "unknown" and beyond.reasons[0].startswith("no forecast that far ahead")
     assert rate_taf_at(None, h(1)).level == "unknown"
 
 
@@ -131,6 +140,8 @@ def test_route_decision():
     assert route_decision(ok, ok, caution) == "proceed_with_caution"
     assert route_decision(ok, ok, ok) == "proceed"
     assert route_decision(unknown, unknown, ok) == "insufficient_data"
+    assert route_decision(ok, unknown, ok, beyond_forecast=True) == "beyond_forecast"
+    assert route_decision(ok, severe, ok, beyond_forecast=True) == "propose_alternatives"
     assert worst("unknown", "ok", "caution") == "caution"
 
 

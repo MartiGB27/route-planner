@@ -97,7 +97,8 @@ def test_briefing_combines_both_sources(client):
     assert body["route"] == {"distance_km": 484, "flight_time_min": 80,
                              "co2_kg_per_passenger": 111, "source": "airportmiles"}
     assert body["arrival_at"].startswith("2026-12-14T03:20")
-    assert body["origin_now"]["risk"]["level"] == "caution"  # gust 30 kt
+    assert body["origin_at_departure"]["source"] == "observation"  # leaving now: the METAR
+    assert body["origin_at_departure"]["risk"]["level"] == "caution"  # gust 30 kt
     assert body["destination_at_arrival"]["risk"]["level"] == "severe"  # TEMPO LIFR
     assert body["en_route"]["sigmets"] == 1
     assert body["decision"] == "propose_alternatives"
@@ -109,14 +110,15 @@ def test_briefing_after_the_fog_and_without_stored_route(client):
     assert later["destination_at_arrival"]["risk"]["level"] == "ok"
     estimated = client.get("/analytics/routes/MAD/VLC/briefing").json()
     assert estimated["route"]["source"] == "estimated"
-    assert estimated["origin_now"]["risk"]["level"] == "ok"
+    assert estimated["origin_at_departure"]["risk"]["level"] == "ok"
 
 
-def test_briefing_reports_stale_and_missing_data(client):
+def test_briefing_does_not_rate_an_old_observation(client):
     body = client.get("/analytics/routes/VLC/ZAZ/briefing").json()
-    quality = body["data_quality"]
-    assert quality["stale"]  # Valencia's latest METAR is 10 h old
-    assert any("TAF LEZG" in m for m in quality["missing"])
+    # Valencia's latest METAR is 10 h old: its TAF is used instead.
+    assert body["origin_at_departure"]["source"] == "forecast"
+    assert body["origin_at_departure"]["raw_taf"] == "TAF LEVC"
+    assert any("TAF LEZG" in m for m in body["data_quality"]["missing"])
     assert body["destination_at_arrival"]["risk"]["level"] == "unknown"
 
 
@@ -177,3 +179,32 @@ def test_sigmets_with_airports_under_them(client):
     assert body["total"] == 1
     assert body["items"][0]["airports_under"] == ["ZAZ"]
     assert client.get("/analytics/sigmets?at=2026-12-15T00:00:00Z").json()["total"] == 0
+
+
+# --- departures later than now ---------------------------------------------------------
+
+def test_later_departure_rates_the_origin_with_its_forecast(client):
+    body = client.get("/analytics/routes/MAD/BCN/briefing?departure_at=2026-12-14T05:00:00Z").json()
+    origin = body["origin_at_departure"]
+    assert origin["source"] == "forecast" and origin["raw_taf"] == "TAF LEMD"
+    assert origin["risk"]["level"] == "severe"  # the fog TEMPO at 05:00, not the METAR of 02:00
+    assert body["decision"] == "expect_departure_delay"
+
+
+def test_departure_beyond_the_forecasts(client):
+    body = client.get("/analytics/routes/BCN/MAD/briefing?departure_at=2026-12-14T20:00:00Z").json()
+    assert body["decision"] == "beyond_forecast"
+    assert body["forecast_until"].startswith("2026-12-14T18:00")
+    assert "no forecast that far ahead" in body["destination_at_arrival"]["risk"]["reasons"][0]
+
+
+def test_departure_in_the_past_is_rejected(client):
+    response = client.get("/analytics/routes/BCN/MAD/briefing?departure_at=2026-12-13T20:00:00Z")
+    assert response.status_code == 400 and response.json()["error"]["code"] == "departure_in_past"
+
+
+def test_alternatives_for_a_later_arrival_need_a_forecast(client):
+    body = client.get("/analytics/routes/BCN/MAD/alternatives?max_distance_km=500"
+                      "&departure_at=2026-12-14T07:00:00Z").json()
+    # Zaragoza has no TAF: its METAR says nothing about an arrival five hours from now.
+    assert [a["airport"]["iata"] for a in body["alternatives"]] == ["VLC"]

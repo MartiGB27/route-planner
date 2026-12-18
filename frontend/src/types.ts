@@ -60,7 +60,14 @@ export interface Briefing {
   route: RouteInfo;
   departure_at: string;
   arrival_at: string;
-  origin_now: { risk: Risk; raw_metar: string | null; flight_category: string | null };
+  forecast_until: string | null;
+  origin_at_departure: {
+    risk: Risk;
+    source: "observation" | "forecast";
+    raw_metar: string | null;
+    raw_taf: string | null;
+    flight_category: string | null;
+  };
   destination_at_arrival: { risk: Risk; raw_taf: string | null };
   en_route: { risk: Risk; sigmets: number };
   overall_level: Level;

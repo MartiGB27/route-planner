@@ -30,6 +30,11 @@ from app.data.store import Store
 from app.etl.config import EtlSettings
 
 BAD_CATEGORIES = {"IFR", "LIFR"}
+# Up to this far ahead the latest observation still describes the departure;
+# later, the forecast (TAF) at the departure time is used instead.
+NEAR_TERM = timedelta(hours=1)
+# Planning for a departure that is already this far in the past makes no sense.
+PAST_LIMIT = timedelta(hours=1)
 CATEGORIES = ("VFR", "MVFR", "IFR", "LIFR")
 METAR_GAP = timedelta(minutes=90)  # Spanish airports report every 30 min
 MAX_RANGE = timedelta(days=31)
@@ -136,6 +141,8 @@ class AnalyticsService:
     async def route_briefing(self, origin: str, dest: str, departure_at: datetime | None) -> dict:
         now = self.clock()
         departure = departure_at or now
+        if departure < now - PAST_LIMIT:
+            raise ApiError(400, "departure_in_past", "The departure time is in the past")
         a, b = await self.airport(origin), await self.airport(dest)
         if a.iata == b.iata:
             raise ApiError(400, "same_airport", "Origin and destination must be different")
@@ -144,28 +151,54 @@ class AnalyticsService:
         arrival = departure + timedelta(minutes=route["flight_time_min"])
 
         metar = await self.store.latest_metar(a.icao) if a.icao else None
-        taf = await self.store.latest_taf(b.icao) if b.icao else None
-        origin_risk = rate_metar(metar)
-        dest_risk = rate_taf_at(taf, arrival)
+        origin_taf = await self.store.latest_taf(a.icao) if a.icao else None
+        dest_taf = await self.store.latest_taf(b.icao) if b.icao else None
+
+        # Origin: the observation for a departure now, the forecast for a later one.
+        # A missing or too old observation falls back to the forecast.
+        origin_source = "observation"
+        origin_risk = rate_metar(metar, now, self.metar_max_age)
+        if departure - now > NEAR_TERM or origin_risk.level == "unknown":
+            forecast_risk = rate_taf_at(origin_taf, departure)
+            if departure - now > NEAR_TERM or forecast_risk.level != "unknown":
+                origin_source, origin_risk = "forecast", forecast_risk
+        dest_risk = rate_taf_at(dest_taf, arrival)
         crossing = await self._sigmets_crossing(a, b, departure)
         enroute_risk = rate_sigmets(crossing)
+
+        tafs = [t for t in (origin_taf, dest_taf) if t]
+        forecast_until = min(t.valid_to for t in tafs) if tafs else None
+        beyond_forecast = (
+            (dest_taf is not None and arrival >= dest_taf.valid_to)
+            or (origin_source == "forecast" and origin_taf is not None and departure >= origin_taf.valid_to)
+        )
 
         quality.add("airportmiles", f"airports {a.iata}, {b.iata}", min(a.fetched_at, b.fetched_at), self.airport_max_age)
         if stored_route:
             quality.add("airportmiles", f"route {a.iata}-{b.iata}", stored_route.fetched_at, self.airport_max_age)
-        quality.add("aviationweather", f"METAR {a.icao}", metar.obs_time if metar else None, self.metar_max_age)
-        quality.add("aviationweather", f"TAF {b.icao}", taf.issue_time if taf else None, self.taf_max_age)
+        if origin_source == "observation":
+            quality.add("aviationweather", f"METAR {a.icao}", metar.obs_time if metar else None, self.metar_max_age)
+        else:
+            quality.add("aviationweather", f"TAF {a.icao}", origin_taf.issue_time if origin_taf else None, self.taf_max_age)
+        quality.add("aviationweather", f"TAF {b.icao}", dest_taf.issue_time if dest_taf else None, self.taf_max_age)
 
-        decision = route_decision(origin_risk, dest_risk, enroute_risk)
+        decision = route_decision(origin_risk, dest_risk, enroute_risk, beyond_forecast)
+        origin_conditions = origin_risk.conditions
         return {
             "origin": _airport_brief(a),
             "destination": _airport_brief(b),
             "route": route,
             "departure_at": departure,
             "arrival_at": arrival,
-            "origin_now": {"risk": _risk(origin_risk), "raw_metar": metar.raw if metar else None,
-                           "flight_category": metar.flight_category if metar else None},
-            "destination_at_arrival": {"risk": _risk(dest_risk), "raw_taf": taf.raw if taf else None},
+            "forecast_until": forecast_until,
+            "origin_at_departure": {
+                "risk": _risk(origin_risk),
+                "source": origin_source,
+                "raw_metar": metar.raw if metar and origin_source == "observation" else None,
+                "raw_taf": origin_taf.raw if origin_taf and origin_source == "forecast" else None,
+                "flight_category": origin_conditions.flight_category if origin_conditions else None,
+            },
+            "destination_at_arrival": {"risk": _risk(dest_risk), "raw_taf": dest_taf.raw if dest_taf else None},
             "en_route": {"risk": _risk(enroute_risk), "sigmets": len(crossing)},
             "overall_level": worst(origin_risk.level, dest_risk.level, enroute_risk.level),
             "decision": decision,
@@ -192,11 +225,14 @@ class AnalyticsService:
             arrival = departure + timedelta(minutes=route["flight_time_min"])
             taf = await self.store.latest_taf(c.icao)
             risk = rate_taf_at(taf, arrival)
-            if risk.level == "unknown":  # no forecast: fall back to the latest observation
+            if risk.level == "unknown":
+                # No forecast: the latest observation only stands in for an arrival soon.
+                if arrival - now > NEAR_TERM:
+                    continue
                 metar = await self.store.latest_metar(c.icao)
-                risk = rate_metar(metar)
-                if metar is None:
-                    continue  # no weather at all: cannot be recommended
+                risk = rate_metar(metar, now, self.metar_max_age)
+                if metar is None or risk.level == "unknown":
+                    continue  # no usable weather: cannot be recommended
                 quality.add("aviationweather", f"METAR {c.icao}", metar.obs_time, self.metar_max_age)
             else:
                 quality.add("aviationweather", f"TAF {c.icao}", taf.issue_time, self.taf_max_age)
@@ -239,7 +275,8 @@ class AnalyticsService:
             if fresh:
                 by_size[a.size or "unknown"][metar.flight_category or "unknown"] += 1
             rows.append({"iata": a.iata, "size": a.size, "flight_category": metar.flight_category,
-                         "risk_level": rate_metar(metar).level, "observed_at": metar.obs_time, "fresh": fresh})
+                         "risk_level": rate_metar(metar, now, self.metar_max_age).level,
+                         "observed_at": metar.obs_time, "fresh": fresh})
         counted = sum(sum(c.values()) for c in by_size.values())
         bad = sum(c[k] for c in by_size.values() for k in BAD_CATEGORIES)
         return {
