@@ -73,6 +73,10 @@ class Store(Protocol):
     async def latest_metar(self, icao: str) -> MetarObservation | None: ...
     async def metar_series(self, icao: str, start: datetime, end: datetime) -> list[MetarObservation]: ...
     async def latest_taf(self, icao: str) -> TafForecast | None: ...
+    # Batch versions: one database round trip for many airports.
+    async def latest_metars(self, icaos: Sequence[str]) -> dict[str, MetarObservation]: ...
+    async def latest_tafs(self, icaos: Sequence[str]) -> dict[str, TafForecast]: ...
+    async def routes_from(self, origin: str) -> dict[str, Route]: ...
     async def active_sigmets(self, at: datetime, firs: Sequence[str] | None = None) -> list[Sigmet]: ...
     async def list_records(self, kind: str, page: int, limit: int) -> tuple[list[Record], int]: ...
     # ETL runs
@@ -140,6 +144,17 @@ class MemoryStore:
     async def latest_taf(self, icao: str) -> TafForecast | None:
         mine = [t for t in self._all(TafForecast) if t.icao == icao.upper()]
         return max(mine, key=lambda t: t.issue_time, default=None)
+
+    async def latest_metars(self, icaos: Sequence[str]) -> dict[str, MetarObservation]:
+        found = {icao.upper(): await self.latest_metar(icao) for icao in icaos}
+        return {k: v for k, v in found.items() if v}
+
+    async def latest_tafs(self, icaos: Sequence[str]) -> dict[str, TafForecast]:
+        found = {icao.upper(): await self.latest_taf(icao) for icao in icaos}
+        return {k: v for k, v in found.items() if v}
+
+    async def routes_from(self, origin: str) -> dict[str, Route]:
+        return {r.dest: r for r in self._all(Route) if r.origin == origin.upper()}
 
     async def active_sigmets(self, at: datetime, firs: Sequence[str] | None = None) -> list[Sigmet]:
         wanted = {f.upper() for f in firs} if firs else None
