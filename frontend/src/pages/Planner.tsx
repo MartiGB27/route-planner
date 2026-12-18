@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, query } from "../api";
+import { AirportSelect, useWeatherAirports } from "../components/AirportSelect";
 import { Card, ErrorBox, Freshness, RiskBadge } from "../components/ui";
 import { localInputHoursFromNow, localInputToIso, utc, when } from "../format";
-import { useApi } from "../hooks";
-import type { Alternatives, Briefing, Overview, Risk } from "../types";
+import type { Alternatives, Briefing, Risk } from "../types";
 
 const DECISION_TONE: Record<string, string> = {
   propose_alternatives: "severe",
@@ -18,8 +18,8 @@ const DECISION_TONE: Record<string, string> = {
 const MAX_HOURS_AHEAD = 30;
 
 export function PlannerPage() {
-  // Airports with weather data, as suggestions for the two fields.
-  const overview = useApi<Overview>("/analytics/countries/ES/overview");
+  // Airports followed by the weather ETLs: the only ones a route can be rated for.
+  const airports = useWeatherAirports();
   const [origin, setOrigin] = useState("BCN");
   const [dest, setDest] = useState("MAD");
   const [departure, setDeparture] = useState("");
@@ -59,26 +59,15 @@ export function PlannerPage() {
     <>
       <Card title="Plan a flight">
         <form className="inline" onSubmit={plan}>
-          <label>
-            From
-            <input list="airports" value={origin} required pattern="[A-Za-z]{3}" maxLength={3} size={6}
-                   onChange={(e) => setOrigin(e.target.value.toUpperCase())} />
-          </label>
+          <AirportSelect label="From" value={origin} onChange={setOrigin} airports={airports.data} />
           <button type="button" className="secondary" title="Swap" onClick={() => { setOrigin(dest); setDest(origin); }}>⇄</button>
-          <label>
-            To
-            <input list="airports" value={dest} required pattern="[A-Za-z]{3}" maxLength={3} size={6}
-                   onChange={(e) => setDest(e.target.value.toUpperCase())} />
-          </label>
+          <AirportSelect label="To" value={dest} onChange={setDest} airports={airports.data} />
           <label>
             Departure (your local time; empty = now)
             <input type="datetime-local" value={departure} onChange={(e) => setDeparture(e.target.value)}
                    min={localInputHoursFromNow(0)} max={localInputHoursFromNow(MAX_HOURS_AHEAD)} />
           </label>
           <button type="submit" disabled={busy}>{busy ? "Checking…" : "Get briefing"}</button>
-          <datalist id="airports">
-            {overview.data?.airports.map((a) => <option key={a.iata} value={a.iata}>{a.size ?? ""}</option>)}
-          </datalist>
         </form>
         <p className="note">Weather forecasts (TAF) reach 24 to 30 hours ahead, so departures can be planned up to {MAX_HOURS_AHEAD} hours from now.</p>
         <ErrorBox error={error} />

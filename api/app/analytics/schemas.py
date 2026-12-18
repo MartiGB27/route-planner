@@ -47,6 +47,20 @@ class AirportBrief(BaseModel):
     size: str | None
 
 
+class AirportListItem(AirportBrief):
+    country_code: str
+    passengers: int | None
+    weather: bool = Field(description="True if the weather ETLs follow this airport (ETL_AIRPORTS), "
+                                      "so routes from or to it can be rated")
+
+
+class AirportList(BaseModel):
+    country_code: str
+    total: int
+    with_weather: int
+    items: list[AirportListItem] = Field(description="Airports with weather first, then by size and city")
+
+
 class RouteInfo(BaseModel):
     distance_km: float
     flight_time_min: int = Field(description="Estimated block time")

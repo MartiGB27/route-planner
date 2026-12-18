@@ -4,6 +4,7 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { query } from "../api";
+import { AirportSelect, useWeatherAirports } from "../components/AirportSelect";
 import { Card, ErrorBox, Freshness, Loading, RiskBadge } from "../components/ui";
 import { isoHoursAgo, percent, when } from "../format";
 import { useApi } from "../hooks";
@@ -150,7 +151,7 @@ function RankingCard() {
 
 // --- METAR time series of one airport ---
 function TrendCard() {
-  const overview = useApi<Overview>("/analytics/countries/ES/overview");
+  const airports = useWeatherAirports();
   const [iata, setIata] = useState("BCN");
   const [hours, setHours] = useState(24);
   const from = useMemo(() => isoHoursAgo(hours), [hours]);
@@ -166,9 +167,7 @@ function TrendCard() {
       title="Weather at one airport"
       actions={
         <>
-          <select value={iata} onChange={(e) => setIata(e.target.value)} aria-label="Airport">
-            {(overview.data?.airports ?? [{ iata }]).map((a) => <option key={a.iata}>{a.iata}</option>)}
-          </select>
+          <AirportSelect label="" value={iata} onChange={setIata} airports={airports.data} />
           <PeriodTabs hours={hours} onChange={setHours} />
         </>
       }
