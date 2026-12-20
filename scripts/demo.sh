@@ -23,6 +23,8 @@ token() {
   local email password
   email="${ADMIN_EMAIL:-$(env_value ADMIN_EMAIL)}"
   password="${ADMIN_PASSWORD:-$(env_value ADMIN_PASSWORD)}"
+  email="${email:-admin@example.com}"            # docker-compose.yml defaults, when there is no .env
+  password="${password:-admin-dev-password}"
   python3 - "$API_URL" "$email" "$password" <<'PY'
 import json, sys, urllib.request
 url, email, password = sys.argv[1:]

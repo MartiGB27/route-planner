@@ -60,7 +60,9 @@ async def airport_list(
     analytics: AnalyticsService = Depends(service),
 ):
     """**AirportMiles.** Stored airports of a country with name and city, to choose a
-    route from. Airports followed by the weather ETLs come first."""
+    route from. Airports followed by the weather ETLs come first.
+
+    Example: `GET /analytics/airports?country=ES&weather_only=true`"""
     return await analytics.airport_list(country, weather_only)
 
 
@@ -71,9 +73,22 @@ async def route_briefing(
     departure_at: datetime | None = Query(None, description="Planned departure (UTC). Default: now"),
     analytics: AnalyticsService = Depends(service),
 ):
-    """**Both sources.** Route data (airportmiles) plus the weather at the origin now
-    (METAR), at the destination at the arrival time (TAF) and SIGMETs crossing the route.
-    Gives a risk level for each part and a decision."""
+    """**Both sources.** Route data (airportmiles) plus the weather at three places:
+
+    - **Origin at departure:** the latest METAR when leaving within the next hour
+      (unless it is older than the freshness limit), otherwise the origin's TAF at
+      `departure_at`.
+    - **Destination at arrival:** its TAF at `arrival_at` = `departure_at` + flight time.
+    - **En route:** active SIGMETs whose area the straight route crosses (25 points).
+
+    Each part gets a risk level with its reasons; `decision` combines them:
+    destination severe → `propose_alternatives`; origin severe →
+    `expect_departure_delay`; later than the TAFs reach (`forecast_until`) →
+    `beyond_forecast`; any caution → `proceed_with_caution`; no data →
+    `insufficient_data`; else `proceed`. Departures more than an hour in the past
+    return 400.
+
+    Example: `GET /analytics/routes/BCN/MAD/briefing?departure_at=2026-12-21T09:00:00Z`"""
     return await analytics.route_briefing(origin, dest, utc(departure_at))
 
 
@@ -86,15 +101,23 @@ async def route_alternatives(
     max_distance_km: float = Query(400, gt=0, le=1500, description="Search radius around the destination"),
     analytics: AnalyticsService = Depends(service),
 ):
-    """**Both sources.** Large and medium airports near the destination (airportmiles),
-    rated with their forecast at the arrival time (TAF, or METAR without TAF)."""
+    """**Both sources.** Large and medium airports within `max_distance_km` of the
+    destination (airportmiles), each rated with its TAF at its own arrival time; the
+    latest METAR stands in only for arrivals within the next hour. Sorted by risk,
+    then by distance to the planned destination; severe and unrated airports are
+    listed in `rejected`.
+
+    Example: `GET /analytics/routes/BCN/MAD/alternatives?max_distance_km=400&limit=5`"""
     return await analytics.route_alternatives(origin, dest, utc(departure_at), limit, max_distance_km)
 
 
 @router.get("/countries/{country_code}/overview", response_model=OverviewOut, responses=ERRORS)
 async def country_overview(country_code: str = country_path(), analytics: AnalyticsService = Depends(service)):
-    """**Both sources.** Current flight category of every airport with weather,
-    grouped by airport size."""
+    """**Both sources.** Current flight category of every airport with a fresh METAR,
+    grouped by airport size (from airportmiles). `ifr_or_worse_share` is the share
+    of those airports in IFR or LIFR right now: 0.1 means one airport in ten.
+
+    Example: `GET /analytics/countries/ES/overview`"""
     return await analytics.country_overview(country_code)
 
 
@@ -109,7 +132,11 @@ async def airport_ranking(
     analytics: AnalyticsService = Depends(service),
 ):
     """**Both sources.** Passenger traffic (airportmiles) against how often each
-    airport had bad weather (METAR), with their correlation."""
+    airport had bad weather (METAR) in the period, with their correlation.
+    Airports with fewer than 6 METARs in the period are left out and named in
+    `data_quality.missing`.
+
+    Example: `GET /analytics/airports/ranking?from=2026-12-13T00:00:00Z&sort=passengers&limit=10`"""
     return await analytics.airport_ranking(country, utc(start), utc(end), sort, page, limit)
 
 
@@ -120,8 +147,12 @@ async def weather_trend(
     end: datetime | None = Query(None, alias="to", description="Default: now"),
     analytics: AnalyticsService = Depends(service),
 ):
-    """Weather time series of one airport (at most 31 days), with a summary and
-    the periods without data."""
+    """Weather time series of one airport (at most 31 days): every METAR, the
+    minimum, mean and maximum of wind, gusts, temperature and visibility, the
+    count per flight category, and `gaps`, the periods longer than 90 minutes
+    without a METAR (also listed in `data_quality.missing`).
+
+    Example: `GET /analytics/airports/BCN/weather?from=2026-12-19T00:00:00Z&to=2026-12-20T00:00:00Z`"""
     return await analytics.weather_trend(iata, utc(start), utc(end))
 
 
@@ -132,6 +163,8 @@ async def active_sigmets(
     limit: int = Query(20, ge=1, le=100),
     analytics: AnalyticsService = Depends(service),
 ):
-    """SIGMETs active in the configured flight information regions, with the
-    airports under each one."""
+    """SIGMETs active at `at` in the configured flight information regions
+    (ETL_FIRS), with the followed airports inside each area.
+
+    Example: `GET /analytics/sigmets?at=2026-12-20T12:00:00Z`"""
     return await analytics.active_sigmets(utc(at), page, limit)

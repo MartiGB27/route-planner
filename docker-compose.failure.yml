@@ -1,0 +1,16 @@
+# Failure scenario for the demo (N1): AviationWeather.gov becomes unreachable.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.failure.yml up -d api   # break it
+#   docker compose up -d api                                                       # back to normal
+#
+# The API keeps its data and keeps answering; the weather ETLs fail after their
+# retries, /health reports the source as degraded and, after 3 failed runs in a
+# row, the circuit breaker opens. See docs/failure-scenario.md.
+
+services:
+  api:
+    environment:
+      AVIATIONWEATHER_BASE_URL: https://aviationweather.invalid/api/site
+      ETL_ENABLED: "false"          # no scheduled runs: the demo starts them by hand
+      STALE_AFTER_MIN: "1"          # stored weather counts as stale after one minute
+      CIRCUIT_RESET_SECONDS: "30"   # the circuit tries again after 30 s instead of 5 min
