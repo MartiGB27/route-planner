@@ -12,6 +12,30 @@ export function UsersPage() {
   const [role, setRole] = useState("");
   const { data, error, reload } = useApi<Page<User>>(`/users${query({ page, limit: 10, role })}`);
   const [actionError, setActionError] = useState<ApiError | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState({ name: "", email: "", password: "" });
+
+  function startEdit(u: User) {
+    setActionError(null);
+    setEditing(u.id);
+    setDraft({ name: u.name, email: u.email, password: "" });
+  }
+
+  function saveEdit(u: User) {
+    // Send only what changed; an empty password keeps the current one.
+    const changes: Record<string, string> = {};
+    if (draft.name.trim() && draft.name.trim() !== u.name) changes.name = draft.name.trim();
+    if (draft.email.trim() && draft.email.trim().toLowerCase() !== u.email) changes.email = draft.email.trim();
+    if (draft.password) changes.password = draft.password;
+    if (Object.keys(changes).length === 0) {
+      setEditing(null);
+      return;
+    }
+    act(async () => {
+      await api.put(`/users/${u.id}`, changes);
+      setEditing(null);
+    });
+  }
 
   async function act(action: () => Promise<unknown>) {
     setActionError(null);
@@ -42,7 +66,24 @@ export function UsersPage() {
               <table>
                 <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Created</th><th /></tr></thead>
                 <tbody>
-                  {data.items.map((u) => (
+                  {data.items.map((u) => editing === u.id ? (
+                    <tr key={u.id}>
+                      <td><input aria-label="Name" required maxLength={100} value={draft.name}
+                                 onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></td>
+                      <td><input aria-label="Email" type="email" required value={draft.email}
+                                 onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></td>
+                      <td>{u.role}</td>
+                      <td><input aria-label="New password" type="password" placeholder="New password (optional)"
+                                 minLength={8} autoComplete="new-password" value={draft.password}
+                                 onChange={(e) => setDraft({ ...draft, password: e.target.value })} /></td>
+                      <td>
+                        <div className="actions">
+                          <button className="small" onClick={() => saveEdit(u)}>Save</button>
+                          <button className="secondary small" onClick={() => setEditing(null)}>Cancel</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
                     <tr key={u.id}>
                       <td>{u.name}{u.id === me?.id ? <span className="muted"> (you)</span> : null}</td>
                       <td>{u.email}</td>
@@ -50,6 +91,7 @@ export function UsersPage() {
                       <td>{when(u.created_at)}</td>
                       <td>
                         <div className="actions">
+                          <button className="secondary small" onClick={() => startEdit(u)}>Edit</button>
                           <button className="secondary small"
                                   onClick={() => act(() => api.put(`/users/${u.id}/role`, { role: u.role === "admin" ? "user" : "admin" }))}>
                             Make {u.role === "admin" ? "user" : "admin"}
@@ -66,7 +108,7 @@ export function UsersPage() {
             <Pager page={page} limit={data.limit} total={data.total} onPage={setPage} />
           </>
         )}
-        <p className="note">Deleting is a soft delete: the account is kept but can no longer log in. The last admin cannot be deleted or demoted.</p>
+        <p className="note">Edit changes the name, the email or the password (leave it empty to keep it). Deleting is a soft delete: the account is kept but can no longer log in. The last admin cannot be deleted or demoted.</p>
       </Card>
       <NewUserCard onCreated={reload} />
     </>

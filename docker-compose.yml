@@ -1,7 +1,8 @@
 # The whole platform: the API and a MongoDB replica set of three nodes.
 #
-#   cp .env.example .env                   # once; then set JWT_SECRET and the admin
 #   docker compose up --build              # start everything: UI on http://localhost:8080
+#                                          # (works from a clean clone with development defaults;
+#                                          #  cp .env.example .env to set secrets and options)
 #   docker compose up -d mongo1 mongo2 mongo3   # only the database, to run the API locally
 #   docker compose down                    # stop (the data stays in the volumes)
 #   docker compose down -v                 # stop and delete the data
@@ -18,9 +19,15 @@ x-mongo: &mongo
 services:
   api:
     build: ./api
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false   # without .env the API uses its development defaults
     environment:
       DATABASE_URL: mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0
+      # The first admin account. Taken from .env when it is set there; the defaults
+      # below are for a local development start only.
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-dev-password}
     ports:
       - "8000:8000"
     depends_on:

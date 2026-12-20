@@ -15,15 +15,25 @@ and proposes alternative airports when the destination is forecast severe.
 
 ## Quick start
 
-Requirements: Docker with Docker Compose v2.
+Requirements: Docker with Docker Compose 2.24 or newer.
+
+From a clean clone, one command starts everything:
 
 ```bash
 git clone git@github.com:MartiGB27/route-planner.git
 cd route-planner
+docker compose up --build
+```
+
+Without a `.env` file the platform runs with development defaults, and the
+first admin account is `admin@example.com` / `admin-dev-password`. To set your
+own secrets and options, copy the template before starting:
+
+```bash
 cp .env.example .env
 ```
 
-Edit `.env` and set at least:
+and set at least:
 
 ```bash
 JWT_SECRET=...          # openssl rand -hex 32
@@ -31,13 +41,7 @@ ADMIN_EMAIL=admin@example.com
 ADMIN_PASSWORD=...      # the first admin account, created at startup
 ```
 
-Then start everything with one command:
-
-```bash
-docker compose up --build
-```
-
-- Web interface: http://localhost:8080 (log in with the admin account)
+- Web interface: http://localhost:8080 (log in with the admin account above)
 - API and interactive documentation: http://localhost:8000/docs
 - Health: http://localhost:8000/health
 
@@ -97,6 +101,7 @@ and every response has an `X-Request-ID` header.
 | `GET`, `PUT`, `DELETE /users/{id}` | owner or admin |
 | `PUT /users/{id}/role` | admin |
 | `POST /etl/{source}/run`, `GET /etl/{source}/results`, `/history` | admin |
+| `GET /analytics/airports` | user |
 | `GET /analytics/routes/{origin}/{dest}/briefing` | user |
 | `GET /analytics/routes/{origin}/{dest}/alternatives` | user |
 | `GET /analytics/countries/{code}/overview` | user |
@@ -156,11 +161,11 @@ that the Docker image serves.
 
 | Page | For | Shows |
 |---|---|---|
-| Planner | users | Route briefing (origin now, destination at arrival, en route), decision, alternative airports |
+| Planner | users | Route briefing (origin at departure, destination at arrival, en route), decision, alternative airports |
 | Insights | users | Conditions by airport size; passengers (AirportMiles) and time in bad weather (METAR) overlaid, with their correlation; weather time series; SIGMETs |
 | ETL | admins | Run each source, follow the run, history |
 | Monitor | admins | Health of the database, sources and circuit breakers; usage per endpoint and user |
-| Users, Raw data | admins | User management; stored records as the ETL saved them |
+| Users, Raw data | admins | Create, edit, change the role of and delete users; stored records as the ETL saved them |
 
 ## Tests
 

@@ -55,6 +55,18 @@ has a `data_quality` block with the age of every piece of data used.
 | ok      | none of the above |
 
 A TAF change group (TEMPO, PROB) under 40 % probability counts one level lower.
+
+**Flight categories** (FAA), from the cloud ceiling (lowest broken or overcast
+layer) and the visibility; the worse of the two decides:
+
+| Category | Ceiling | or visibility |
+|----------|---------|---------------|
+| LIFR | under 500 ft | under 1 statute mile |
+| IFR | under 1,000 ft | under 3 statute miles |
+| MVFR | 1,000 to 3,000 ft | 3 to 5 statute miles |
+| VFR | above 3,000 ft | above 5 statute miles |
+
+Times are ISO 8601; a time without a zone is read as UTC.
 """
 
 

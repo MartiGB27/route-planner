@@ -4,10 +4,11 @@ The platform must keep serving its stored data when a dependency fails, and
 say how old that data is. This document is the script for the demo. The same
 behaviour is checked automatically in `api/tests/test_failures.py`.
 
-All commands run from the repository root with the API started
-(`cd api && uvicorn app.main:create_app --factory`) and MongoDB up
-(`docker compose up -d`). `scripts/demo.sh` logs in with the admin account
-from `.env` and prints the JSON answers.
+All commands run from the repository root with the whole platform started
+(`docker compose up -d --build`) and some data loaded (wait a few minutes after
+the first start). `scripts/demo.sh` logs in with the admin account and prints
+the JSON answers; the same can be followed in the web interface (ETL and
+Monitor pages, and the Planner).
 
 ## What resilience is built in
 
@@ -38,29 +39,30 @@ ingested, but planning goes on with the last stored data, clearly marked.
    scripts/demo.sh briefing BCN MAD      # data_quality.stale: false
    ```
 
-2. **Break the source.** Restart the API pointing to a host that does not
-   exist. `STALE_AFTER_MIN=1` only makes the data count as stale after one
-   minute, so the effect shows during the demo.
+2. **Break the source.** Restart only the API with the override
+   `docker-compose.failure.yml`: the weather URL points to a host that does not
+   exist, scheduled runs are off (the demo starts them by hand), stored weather
+   counts as stale after one minute and the circuit tries again after 30
+   seconds instead of 5 minutes.
 
    ```bash
-   cd api
-   AVIATIONWEATHER_BASE_URL=https://aviationweather.invalid/api/site \
-   STALE_AFTER_MIN=1 ETL_ENABLED=false \
-   uvicorn app.main:create_app --factory
+   docker compose -f docker-compose.yml -f docker-compose.failure.yml up -d api
+   sleep 10                              # the API restarts; MongoDB keeps running
    ```
 
-3. **Run the weather ETL** (in another terminal).
+3. **Run the weather ETL.**
 
    ```bash
    scripts/demo.sh run metar
    sleep 5
    scripts/demo.sh result metar
+   docker compose logs --tail 10 api
    ```
 
    Expected: `"status": "failed"`, `fetched: 0`, and the error
-   `[aviationweather] connection error (ConnectError)`. In the API log, one
-   line per attempt (`attempt: 1`, `attempt: 2`, ...) with the backoff between
-   them, then `etl run finished` with `"status": "failed"`.
+   `[aviationweather] connection error (ConnectError)`. In the log, one line
+   per attempt (`attempt: 1`, `attempt: 2`, ...) with the backoff between them,
+   then `etl run finished` with `"status": "failed"`.
 
 4. **The platform reports it, and keeps working.**
 
@@ -73,60 +75,68 @@ ingested, but planning goes on with the last stored data, clearly marked.
    METAR with its `age_minutes` and `"stale": true`, so the user knows the
    weather is not current.
 
-5. **Recovery.** Restart the API without the two variables and run the ETL
-   again: the run succeeds, `/health` is `ok` and `stale` goes back to `false`.
-   Nothing had to be repaired by hand.
+5. **The circuit breaker opens.** Each run makes one failed call (after its
+   retries). After 3 failures in a row (`CIRCUIT_FAILURE_THRESHOLD`) the
+   circuit of aviationweather opens:
 
-### Scenario 1b: the circuit breaker opens
+   ```bash
+   scripts/demo.sh run metar; sleep 5
+   scripts/demo.sh run metar; sleep 5
+   scripts/demo.sh result metar          # error: "circuit open: calls paused after repeated failures"
+   scripts/demo.sh health                # "aviationweather": {"circuit": "open", "retry_in_seconds": ...}
+   ```
 
-Continue with the source still broken. Each `run metar` makes one failed
-call (after its retries). After `CIRCUIT_FAILURE_THRESHOLD` failures in a row
-(3 by default) the circuit of aviationweather opens:
+   While it is open, runs of `metar`, `taf` and `sigmet` fail in milliseconds
+   and no request leaves the API: the log shows no `external call` lines for
+   them. After 30 seconds one trial call goes through; with the source still
+   broken, it fails and the circuit opens again.
 
-```bash
-scripts/demo.sh run metar; sleep 5      # repeat until the circuit opens
-scripts/demo.sh result metar            # error: "circuit open: calls paused after repeated failures"
-scripts/demo.sh health                  # "providers": {"aviationweather": {"circuit": "open", "retry_in_seconds": ...}}
-```
+6. **Recovery.** Start the API again with the normal configuration:
 
-While it is open, runs of `metar`, `taf` and `sigmet` fail in milliseconds and
-no request leaves the API: the log shows no `external call` lines for them.
-After `CIRCUIT_RESET_SECONDS` (300 by default; set it to 30 for the demo) one
-trial call goes through. With the source fixed, it succeeds and the circuit
-closes (`"circuit": "closed"`); if not, it opens for another period.
+   ```bash
+   docker compose up -d api
+   sleep 10
+   scripts/demo.sh run metar; sleep 5
+   scripts/demo.sh result metar          # "status": "success"
+   scripts/demo.sh health                # metar "ok"
+   ```
 
-## Scenario 2: the database becomes unreachable
+   The circuit starts closed, the run succeeds and `stale` goes back to
+   `false`. Nothing had to be repaired by hand.
 
-**Story:** the API loses its connection to MongoDB.
+## Scenario 2: a database node fails
 
-1. Stop the node the API is connected to:
+**Story:** the MongoDB primary goes down.
+
+1. Stop the primary and watch the election:
 
    ```bash
    docker compose stop mongo1
+   sleep 15
+   docker compose exec mongo2 mongosh --quiet --eval "rs.status().members.map(m => m.name + ' ' + m.stateStr)"
+   scripts/demo.sh briefing BCN MAD      # still 200
+   ```
+
+   The API connects to the whole replica set
+   (`mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0`), so it
+   follows the new primary, mongo2 or mongo3, without a restart.
+
+2. Stop a second node. With one node left there is no majority and no primary:
+
+   ```bash
+   docker compose stop mongo2
    scripts/demo.sh health                # HTTP 503, "database": {"status": "down"}
    scripts/demo.sh briefing BCN MAD      # HTTP 503, "code": "database_unavailable"
    ```
 
-   The API process stays up and answers at once with a clear error; it does
-   not crash or return a bare 500. Scheduled ETL runs log
-   `scheduled etl run not started` and try again on their next turn.
+   The API stays up and answers with a clear, retryable error after the
+   5-second database timeout (`DATABASE_TIMEOUT_MS`); it does not crash, hang
+   or return a bare 500. Scheduled ETL runs log `scheduled etl run not started`
+   and try again on their next turn.
 
-2. Start it again: `docker compose start mongo1`. After a few seconds
+3. Start both again: `docker compose start mongo1 mongo2`. After a few seconds
    `/health` is back to 200 and the briefing answers again, with no restart of
    the API.
-
-**With the API inside Docker** (once it is added to `docker-compose.yml`) the
-API connects to the whole replica set
-(`mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0`). Then
-`docker compose stop mongo1` makes mongo2 or mongo3 the new primary within
-about ten seconds and the API keeps working. The election can be shown with:
-
-```bash
-docker compose exec mongo2 mongosh --quiet --eval "rs.status().members.map(m => m.name + ' ' + m.stateStr)"
-```
-
-(From the host, `directConnection=true` connects to mongo1 alone, which is
-why scenario 2 shows the 503 path rather than the failover.)
 
 ## A real incident: AirportMiles blocked on 13 December 2026
 
