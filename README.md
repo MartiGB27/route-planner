@@ -81,7 +81,7 @@ SIGMET after about a minute. After two minutes the analytics have data.
 |---|---|---|
 | `airports` | `/countries/spain.json`, `/airports/{iata}.json` per airport, `/routes/{o}-{d}.json` per route | 24 h |
 | `metar` | `/metar?ids=...` (all airports in one call) | 30 min |
-| `taf` | `/taf?ids=...` (all airports in one call) | 3 h |
+| `taf` | `/taf?ids=...` (all airports in one call) | 1 h |
 | `sigmet` | `/sigmet?ids=LEBL` (global feed, filtered to LECB, LECM, GCCC) | 1 h |
 
 Airports and routes are set in `.env` (`ETL_AIRPORTS`, `ETL_ROUTES`). Runs are

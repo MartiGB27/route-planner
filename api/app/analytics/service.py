@@ -35,6 +35,8 @@ BAD_CATEGORIES = {"IFR", "LIFR"}
 NEAR_TERM = timedelta(hours=1)
 # Planning for a departure that is already this far in the past makes no sense.
 PAST_LIMIT = timedelta(hours=1)
+# TAFs are issued every 6 hours (00, 06, 12 and 18 UTC, or an hour earlier).
+TAF_ISSUE_EVERY = timedelta(hours=6)
 CATEGORIES = ("VFR", "MVFR", "IFR", "LIFR")
 METAR_GAP = timedelta(minutes=90)  # Spanish airports report every 30 min
 MAX_RANGE = timedelta(days=31)
@@ -107,7 +109,10 @@ class AnalyticsService:
 
     @property
     def taf_max_age(self) -> timedelta:
-        return timedelta(minutes=2 * self.settings.etl_taf_interval_min)
+        # TAFs are issued every 6 hours, so a current TAF can be up to 6 h old
+        # plus the time until the ETL fetches the next one: only beyond that
+        # (and one hour of margin) is a newer one surely missing.
+        return TAF_ISSUE_EVERY + timedelta(minutes=self.settings.etl_taf_interval_min) + timedelta(hours=1)
 
     @property
     def airport_max_age(self) -> timedelta:
