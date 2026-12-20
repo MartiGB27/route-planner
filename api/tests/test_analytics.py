@@ -219,3 +219,12 @@ def test_airport_list_puts_followed_airports_first(client):
     assert body["items"][0]["size"] == "large" and body["items"][0]["weather"]
     only = client.get("/analytics/airports?weather_only=true").json()
     assert "GRO" not in [a["iata"] for a in only["items"]]
+
+
+def test_a_taf_counts_as_stale_only_when_a_newer_one_must_exist():
+    """TAFs are issued every 6 hours and fetched every hour: a 7-hour-old TAF can
+    still be the latest one, a 9-hour-old one cannot."""
+    from app.analytics.service import AnalyticsService
+
+    service = AnalyticsService(MemoryStore(), EtlSettings(_env_file=None))
+    assert timedelta(hours=7) < service.taf_max_age < timedelta(hours=9)

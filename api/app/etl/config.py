@@ -41,7 +41,7 @@ class EtlSettings(BaseSettings):
     etl_firs: str = "LECB,LECM,GCCC"
 
     etl_metar_interval_min: int = 30
-    etl_taf_interval_min: int = 180
+    etl_taf_interval_min: int = 60
     etl_sigmet_interval_min: int = 60
     etl_airports_interval_h: int = 24
 
